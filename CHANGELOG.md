@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.1](changelog/0.6.x/0.6.1.md) — 2026-11-28
+
+Fossil searches page at 25 rows by default and add recorded-name matching, locality detail, and taxon citations.
+
 ## [0.6.0](changelog/0.6.x/0.6.0.md) — 2026-11-21 · ⚠️ Breaking
 
 Filter fossil searches by recorded locality and see how PBDB bins occurrences for diversity.
