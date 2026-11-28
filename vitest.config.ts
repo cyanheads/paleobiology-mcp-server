@@ -17,8 +17,6 @@ export default mergeConfig(
   defineConfig({
     resolve: { alias },
     test: {
-      // Vitest's forks watchdog uses child.channel.unref(), which Bun does not implement.
-      pool: 'threads',
       projects: [
         {
           extends: true,

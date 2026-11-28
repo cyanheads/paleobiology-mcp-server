@@ -23,6 +23,7 @@
 /vitest.config.ts
 /.cache/
 /node_modules/.vitest-cache/
+/.vitest/
 /coverage/
 /tests/
 /src/
