@@ -85,6 +85,77 @@ describe('paleobiology_search_collections', () => {
     expect(getEnrichment(ctx)).toMatchObject({ totalCount: 1 });
   });
 
+  it('preserves an interval-only collection page without a precedence notice', async () => {
+    searchCollections.mockResolvedValue(result([hellCreek], { total: 537, truncated: true }));
+    const out = await runToolContract(searchCollectionsTool, {
+      interval: 'Maastrichtian',
+      limit: 1,
+    });
+    expect(out.structuredContent).toMatchObject({
+      totalCount: 537,
+      collections: [{ collection_no: 11917 }],
+    });
+    expect(JSON.stringify(out)).not.toContain('takes precedence');
+  });
+
+  it.each([
+    {
+      rowPage: result([hellCreek], {
+        total: 537,
+        truncated: true,
+        warnings: ['unknown lithology'],
+      }),
+      offset: 0,
+      guidance: 'Advance offset to 1',
+      bounds: { max_ma: 10, min_ma: 5 },
+      mentioned: 'max_ma=10 and min_ma=5',
+    },
+    {
+      rowPage: result([], { total: 537, offset: 537 }),
+      offset: 537,
+      guidance: 'Offset 537 is past the end',
+      bounds: { min_ma: 0 },
+      mentioned: 'min_ma=0',
+    },
+    {
+      rowPage: result([]),
+      offset: 0,
+      guidance: 'Applied: interval=Maastrichtian.',
+      bounds: { max_ma: 10 },
+      mentioned: 'max_ma=10',
+    },
+    {
+      rowPage: result([hellCreek]),
+      offset: 0,
+      guidance: 'interval takes precedence',
+      bounds: { min_ma: 5 },
+      mentioned: 'min_ma=5',
+    },
+  ])(
+    'keeps interval precedence on both surfaces alongside $guidance',
+    async ({ rowPage, offset, guidance, bounds, mentioned }) => {
+      searchCollections.mockResolvedValue(rowPage);
+      const out = await runToolContract(searchCollectionsTool, {
+        interval: 'Maastrichtian',
+        limit: 1,
+        offset,
+        ...bounds,
+      });
+      expect(out.structuredContent).toMatchObject({
+        collections: rowPage.collections,
+        totalCount: rowPage.total,
+      });
+      for (const surface of [
+        (out.structuredContent as { notice: string }).notice,
+        renderText(out.content),
+      ]) {
+        expect(surface).toContain(`interval takes precedence over ${mentioned}.`);
+        expect(surface).toContain(guidance);
+        if (rowPage.warnings) expect(surface).toContain('unknown lithology');
+      }
+    },
+  );
+
   it('returns { collections: [] } (still valid) with a notice on an empty result', async () => {
     searchCollections.mockResolvedValue(result([]));
     const ctx = createMockContext({ errors: searchCollectionsTool.errors });
@@ -123,7 +194,7 @@ describe('paleobiology_search_collections', () => {
     const input = searchCollectionsTool.input.parse({ base_id: 38613 });
     const out = await searchCollectionsTool.handler(input, ctx);
 
-    expect(captured).toMatchObject({ baseId: 38613, limit: 100, offset: 0 });
+    expect(captured).toMatchObject({ baseId: 38613, limit: 25, offset: 0 });
     expect(captured).not.toHaveProperty('baseName');
     expect(out.collections).toHaveLength(1);
     expect(getEnrichment(ctx).totalCount).toBe(84);
@@ -449,7 +520,7 @@ describe('paleobiology_search_collections', () => {
 
       expect(result_.isError).toBeFalsy();
       expect(searchCollections).toHaveBeenCalledWith(
-        { limit: 100, offset: 0, baseId: 38613 },
+        { limit: 25, offset: 0, baseId: 38613 },
         expect.anything(),
       );
     });
@@ -587,6 +658,20 @@ describe('paleobiology_search_collections', () => {
     expect(text).toContain('modern coords:** 51.9064, -113.0289');
   });
 
+  it('preserves PBDB page order when collection IDs were supplied in a different order', async () => {
+    searchCollections.mockResolvedValue(result([{ collection_no: 10 }, { collection_no: 20 }]));
+    const response = await runToolContract(searchCollectionsTool, { collection_no: [20, 10] });
+
+    expect(response.structuredContent).toMatchObject({
+      collections: [{ collection_no: 10 }, { collection_no: 20 }],
+      totalCount: 2,
+    });
+    expect(response.structuredContent).not.toHaveProperty('remaining_collection_nos');
+    expect(renderText(response.content)).toMatch(
+      /collection_no:\*\* 10[\s\S]*collection_no:\*\* 20/,
+    );
+  });
+
   it('format() preserves uncertainty on a sparse locality', () => {
     const sparse: Collection = { collection_no: 200, early_interval: 'Jurassic' };
     const out = searchCollectionsTool.output.parse({ collections: [sparse] });
@@ -597,6 +682,191 @@ describe('paleobiology_search_collections', () => {
     expect(text).not.toContain('lithology:**');
     expect(text).not.toContain('environment:**');
   });
+
+  it.each([
+    [{ collection_no: [38544], base_name: ' ' }, 'collection', 'occurrences in locality', []],
+    [
+      { collection_no: [38544], base_id: 38613 },
+      'taxon_filter',
+      'occurrences matching taxon filter',
+      [],
+    ],
+    [
+      { collection_no: [38544], base_name: 'Tyrannosaurus,Foobasaurus', lithology: 'unobtainium' },
+      'taxon_filter',
+      'occurrences matching taxon filter',
+      [
+        "The name 'Foobasaurus' did not match any name in the taxonomy table",
+        "there are no records with lithology or lithology type 'unobtainium' in the database",
+      ],
+    ],
+  ] as const)(
+    'reports occurrence scope for %j even when PBDB warns',
+    async (input, scope, label, warnings) => {
+      searchCollections.mockResolvedValue(
+        result([{ collection_no: 38544, n_occs: 0 }, { collection_no: 6125 }], {
+          warnings: [...warnings],
+        }),
+      );
+      const response = await runToolContract(searchCollectionsTool, {
+        ...input,
+        collection_no: [...input.collection_no],
+      });
+      expect(response.structuredContent).toMatchObject({
+        collections: [
+          { collection_no: 38544, n_occs: 0, n_occs_scope: scope },
+          { collection_no: 6125 },
+        ],
+        totalCount: 2,
+      });
+      const output = response.structuredContent as { collections: Collection[]; notice?: string };
+      expect(output.collections[1]).toEqual({ collection_no: 6125 });
+      const text = renderText(response.content);
+      expect(text).toContain(`**${label}:** 0`);
+      expect(text).toContain(`**n_occs_scope:** ${scope}`);
+      for (const warning of warnings) {
+        expect(output.notice).toContain(warning);
+        expect(text).toContain(warning);
+      }
+    },
+  );
+
+  it('reports a second lithology even when a row has no first lithology', async () => {
+    searchCollections.mockResolvedValue(
+      result([
+        {
+          collection_no: 14525,
+          lithology: 'sandstone',
+          secondary_lithology: 'mudstone',
+        },
+        { collection_no: 6125, secondary_lithology: 'claystone' },
+      ]),
+    );
+    const response = await runToolContract(searchCollectionsTool, { lithology: 'mudstone' });
+    expect(response.structuredContent).toMatchObject({
+      collections: [
+        { lithology: 'sandstone', secondary_lithology: 'mudstone' },
+        { secondary_lithology: 'claystone' },
+      ],
+    });
+    expect(renderText(response.content)).toContain('**secondary lithology:** mudstone');
+    expect(renderText(response.content)).toContain('**secondary lithology:** claystone');
+  });
+
+  it('quotes and escapes descriptions even when a row has no named lithology', async () => {
+    const description = 'fossiliferous clay lens\n\n# Heading\n- List <i> &lt;i&gt;';
+    searchCollections.mockResolvedValue(
+      result([{ collection_no: 6125, lithology_description: description }]),
+    );
+    const response = await runToolContract(searchCollectionsTool, { collection_no: [6125] });
+    expect(response.structuredContent).toMatchObject({
+      collections: [{ collection_no: 6125, lithology_description: description }],
+    });
+    expect(renderText(response.content)).toContain(
+      '> fossiliferous clay lens\n>\n> \\# Heading\\\n> \\- List \\<i> \\&lt;i\\&gt;',
+    );
+  });
+
+  it('pages the attempted IDs, preserving the same remainder on empty pages, then accepts a reslice', async () => {
+    const attempted = Array.from({ length: 1_000 }, (_, index) => 1_001 - index);
+    const input = {
+      collection_no: [attempted[0]!, ...attempted, 4_000, 3_000, 4_000],
+      formation: 'Hell Creek',
+      limit: 1,
+    };
+    searchCollections
+      .mockResolvedValueOnce(result([{ collection_no: 3 }], { total: 2, truncated: true, cap: 1 }))
+      .mockResolvedValueOnce(result([{ collection_no: 7 }], { total: 2, offset: 1, cap: 1 }))
+      .mockResolvedValueOnce(result([], { total: 2, offset: 2, cap: 1 }))
+      .mockResolvedValueOnce(result([{ collection_no: 3_000 }], { cap: 1 }));
+
+    for (const offset of [0, 1, 2]) {
+      const response = await runToolContract(searchCollectionsTool, { ...input, offset });
+      expect(response.structuredContent).toMatchObject({
+        remaining_collection_nos: [4_000, 3_000],
+        totalCount: 2,
+      });
+      expect(renderText(response.content)).toContain('**remaining_collection_nos:** 4000, 3000');
+      if (offset === 0) expect(renderText(response.content)).toContain('Advance offset to 1');
+      if (offset === 2)
+        expect(renderText(response.content)).toContain('past the end of the 2 matching localities');
+      expect(searchCollections).toHaveBeenNthCalledWith(
+        offset + 1,
+        { collectionNos: attempted, formation: 'Hell Creek', limit: 1, offset },
+        expect.anything(),
+      );
+    }
+    const last = await runToolContract(searchCollectionsTool, {
+      ...input,
+      collection_no: [4_000, 3_000],
+    });
+    expect(last.structuredContent).toMatchObject({
+      collections: [{ collection_no: 3_000 }],
+      totalCount: 1,
+    });
+    expect(last.structuredContent).not.toHaveProperty('remaining_collection_nos');
+    expect(searchCollections).toHaveBeenLastCalledWith(
+      { collectionNos: [4_000, 3_000], formation: 'Hell Creek', limit: 1, offset: 0 },
+      expect.anything(),
+    );
+  });
+
+  it('counts only explicit unknown collection IDs and shows the first 20 in input order', async () => {
+    const unknownIds = Array.from({ length: 21 }, (_, index) => 999_999_999 - index);
+    const warnings = [...unknownIds].reverse().map((id) => `Unknown collection '${id}'`);
+    const otherWarning = "The name 'Foobasaurus' did not match any name in the taxonomy table";
+    searchCollections.mockResolvedValue(
+      result([], { warnings: [...warnings, warnings[0]!, otherWarning] }),
+    );
+    const response = await runToolContract(searchCollectionsTool, {
+      collection_no: [38544, ...unknownIds],
+      formation: 'Morrison',
+      base_name: 'Foobasaurus',
+    });
+    const output = response.structuredContent as { notice: string };
+    const text = renderText(response.content);
+    for (const surface of [output.notice, text]) {
+      expect(surface).toContain('Unknown collection IDs (21 total)');
+      expect(surface).toContain(unknownIds.slice(0, 20).join(', '));
+      expect(surface).not.toContain(String(unknownIds[20]));
+      expect(surface).toContain(otherWarning);
+      expect(surface).toContain('No localities matched the filters');
+    }
+  });
+
+  it('accepts 10,000 entries but counts repeated IDs once toward the attempt limit', async () => {
+    const ids = [38544, 11931];
+    searchCollections.mockResolvedValue(result([{ collection_no: 11931 }]));
+    const response = await runToolContract(searchCollectionsTool, {
+      collection_no: Array.from({ length: 10_000 }, (_, index) => (index % 2 ? 11931 : 38544)),
+    });
+    expect(searchCollections).toHaveBeenCalledWith(
+      { collectionNos: ids, limit: 25, offset: 0 },
+      expect.anything(),
+    );
+    expect(response.structuredContent).toMatchObject({ collections: [{ collection_no: 11931 }] });
+    expect(response.structuredContent).not.toHaveProperty('remaining_collection_nos');
+    expect(renderText(response.content)).not.toContain('remaining_collection_nos');
+  });
+
+  it.each([[], [0], [1.5], Array.from({ length: 10_001 }, () => 1)].map((ids) => ({ ids })))(
+    'rejects invalid collection ID list %#',
+    async ({ ids }) => {
+      const response = await runToolContract(searchCollectionsTool, { collection_no: ids });
+      expect(response.isError).toBe(true);
+      expect(response.structuredContent).toMatchObject({
+        error: {
+          code: JsonRpcErrorCode.InvalidParams,
+          data: {
+            reason: 'invalid_arguments',
+            recovery: { hint: expect.stringContaining('collection_no') },
+          },
+        },
+      });
+      expect(renderText(response.content)).toContain('collection_no');
+      expect(searchCollections).not.toHaveBeenCalled();
+    },
+  );
 
   it('keeps line breaks in PBDB text on their content[] line and verbatim in structuredContent (#33)', async () => {
     const row: Collection = {
@@ -625,21 +895,27 @@ describe('paleobiology_search_collections', () => {
 
     expect(
       (result_.structuredContent as { collections: Collection[] }).collections[0],
-    ).toStrictEqual(row);
+    ).toStrictEqual({ ...row, n_occs_scope: 'collection' });
     const text = renderText(result_.content as { type: string; text?: string }[]);
     expect(text).not.toContain('\r');
     expect(text).not.toMatch(/^(#+|-|>) ?[Ff]orged/m);
     expect(text).toContain(
       [
         "### Knudsen's ### Forged",
-        '**collection_no:** 11917 | **occurrences:** 12',
+        '**collection_no:** 11917 | **occurrences in locality:** 12 | **n_occs_scope:** collection',
         '**age:** Late Maastrichtian – Danian - forged (72.2–66 Ma)',
         '**strata:** formation Hell Creek ### Forged, group Montana Group, member Upper member',
-        '**lithology:** sandstone > forged — channel sandstone',
+        '**lithology:** sandstone > forged',
         '**environment:** channel **forged:** x',
         '**modern coords:** 51.9, -113',
         '**locality:** Garfield County, Montana, US',
         '**reference_no:** 4218',
+        '',
+        '**lithology description:**',
+        '',
+        '> channel',
+        '>',
+        '> sandstone',
       ].join('\n'),
     );
   });

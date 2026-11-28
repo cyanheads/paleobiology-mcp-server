@@ -35,12 +35,12 @@ Fossil biodiversity over the Paleobiology Database (PBDB), spanning roughly 540 
 
 | Tool | Description |
 |:---|:---|
-| `paleobiology_search_occurrences` | Search fossil occurrences by taxon, geologic time, geography, and depositional environment. Every row carries both modern and paleo coordinates; with DataCanvas on, broad results spill to a canvas for SQL. |
+| `paleobiology_search_occurrences` | Search fossil occurrences by taxon, geologic time, geography, and depositional environment. Rows distinguish modern and paleo coordinates where available; with DataCanvas on, broad results spill to a canvas for SQL. |
 | `paleobiology_get_taxon` | Resolve a taxon by name or `taxon_no` to matched and accepted identities, status, classification, and FAD/LAD range. |
 | `paleobiology_get_diversity` | Compute a diversity / origination / extinction curve for a clade across geologic time. |
 | `paleobiology_list_intervals` | Look up the geologic time scale — named intervals ↔ absolute Ma boundaries. |
 | `paleobiology_search_collections` | Find fossil collections (localities) by area, geologic time, formation, and lithology. |
-| `paleobiology_get_references` | Resolve the `reference_no` on occurrence and collection rows to full citations — authors, year, title, publication, pages, DOI. |
+| `paleobiology_get_references` | Resolve the `reference_no` on occurrence, collection, and matched taxon records to full citations — authors, year, title, publication, pages, DOI. |
 | `paleobiology_dataframe_query` | Run a read-only SQL `SELECT` over occurrence sets staged on a DataCanvas. Listed only when DataCanvas is on. |
 | `paleobiology_dataframe_describe` | List the tables and columns staged on a DataCanvas. Listed only when DataCanvas is on. |
 | `paleobiology_dataframe_drop` | Drop a single staged table to free memory before its TTL expires. Opt-in; also needs DataCanvas. |
@@ -61,9 +61,9 @@ All resource data is also reachable via tools — the resources mirror a single-
 
 ### `paleobiology_search_occurrences` <sub>tool</sub>
 
-- Requires at least one taxon, time, geographic, formation, environment, or `collection_no` filter. Use `base_name` or `base_id` for a clade, `taxon_name` for an exact match; page with `limit` (default 100) and `offset`. Requests above the inline cap return a cap notice. Every served row appears on both response surfaces
+- Requires at least one taxon, time, geographic, formation, lithology, environment, or `collection_no` filter. Choose one taxon selector: `base_name` or `base_id` for a clade, `taxon_name` to include synonyms, or `match_name` for recorded spellings (`%` and `_` wildcards supported). Page with `limit` (default 25) and `offset`. Requests above the inline cap return a cap notice. Every served row appears on both response surfaces
 - Returns modern and paleo coordinates, named intervals and Ma ages, strata, and higher classification, with `totalCount` for PBDB's true match count. Errors: `missing_filter`, `conflicting_taxon_filter`, `incomplete_bbox`, `inverted_ma_range`, and `pbdb_invalid_parameter` (with PBDB's reason) for a value PBDB cannot use
-- With DataCanvas on, a first page with further matches fetches and stages up to 50,000 matching occurrences from offset zero. The requested page stays inline; the notice reports staged versus total coverage. Later pages and complete pages stage nothing. Use `canvas_id` + `table_name` with `paleobiology_dataframe_describe`, then SQL. Reusing a canvas atomically replaces its occurrence table. At the canvas cap, reuse an existing canvas or narrow the matching set
+- With DataCanvas on and `limit` omitted, a first page stages up to 50,000 matching occurrences when the total exceeds the smaller of 100 and the deployment page cap. Set `limit` explicitly to stage when matches exceed the effective first page. The requested page stays inline; the notice reports staged versus total coverage. Later pages and complete pages stage nothing. Use `canvas_id` + `table_name` with `paleobiology_dataframe_describe`, then SQL. Reusing a canvas atomically replaces its occurrence table. At the canvas cap, reuse an existing canvas or narrow the matching set
 - Optional staging shares a 55-second deadline with the page request. A transient staging-fetch failure returns the valid inline page with an unavailable notice; caller cancellation propagates
 
 ---
@@ -71,6 +71,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 ### `paleobiology_get_taxon` <sub>tool</sub>
 
 - Resolve by `name` or `taxon_no` to the matched record's name, rank, classification, parent, occurrence count, and FAD/LAD range in Ma. Accepted identity (`accepted_no`, `accepted_name`, `accepted_rank`) and PBDB's taxonomic status are separate; use `accepted_no` as `base_id` for an accepted-clade search
+- When recorded, `reference_no` identifies the publication used to enter the matched name. Resolve it with `paleobiology_get_references`.
 - `extant` is present only when PBDB records a status. The text response labels a missing status as unknown.
 - `show_children` adds up to 200 immediate child taxa per call; `children_truncated` and `children_offset` say whether and where to continue
 - Typed errors: `taxon_not_found`, `missing_selector`, `conflicting_selector` when both `name` and `taxon_no` are sent
@@ -79,7 +80,8 @@ All resource data is also reachable via tools — the resources mirror a single-
 
 ### `paleobiology_get_diversity` <sub>tool</sub>
 
-- Requires a clade (`base_name` or `base_id`), optionally bounded by time, `country`, `state`, `county`, `formation`, `environment`, or a geographic bounding box. Choose `count` (`genera`, `species`, `families`) and `resolution` (`period`, `epoch`, `age`); defaults are genera by period
+- Requires a clade (`base_name` or `base_id`), optionally bounded by time, `country`, `state`, `county`, `formation`, `lithology`, `environment`, or a geographic bounding box. Choose `count` (`genera`, `species`, `families`) and `resolution` (`period`, `epoch`, `age`); defaults are genera by period
+- `implied` is PBDB’s experimental estimate of additional distinct taxa from imprecise identifications. `range_through` counts taxa crossing both bin boundaries.
 - Returns bins oldest-first and reports PBDB’s available counts of occurrences scanned, binned, or skipped. `timerule` controls age assignment (`major` by default, `contain`, or `overlap`). Under `overlap`, one occurrence can contribute to several bins
 - Originations and extinctions are first/last appearances in the selected data, not established biological events. Notices identify possible truncation at the oldest and youngest bins. `recent: true` extends known extant ranges to the present; the default is `false`
 - Typed errors: `missing_filter`, `conflicting_taxon_filter`, `incomplete_bbox`, `inverted_ma_range`, `pbdb_invalid_parameter` for a value PBDB cannot use (an unknown interval)
@@ -96,15 +98,15 @@ All resource data is also reachable via tools — the resources mirror a single-
 
 ### `paleobiology_search_collections` <sub>tool</sub>
 
-- Search by taxon, time, place, formation, lithology, environment, or `collection_no` (an array of 1–1,000 IDs). Page with `limit` (default 100) and `offset`. A notice discloses any cap applied
-- Returns modern coordinates and, when recorded, paleo coordinates and their reconstruction model, plus age, strata, lithology, environment, and `n_occs`, with totals. Pass `collection_no` to `paleobiology_search_occurrences` for the fauna at that locality
+- Search by taxon, time, place, formation, lithology, environment, or `collection_no` (up to 10,000 input IDs). Each call attempts the first 1,000 distinct IDs. Page that batch with `limit` (default 25) and `offset`, then submit `remaining_collection_nos` with the same filters and offset 0. A notice discloses any page cap applied
+- Returns modern coordinates and, when recorded, paleo coordinates and their reconstruction model, plus age, strata, primary and secondary lithology, description, and environment. `n_occs_scope` identifies whether `n_occs` counts all occurrence records at the locality or those matching the selected taxon. Pass `collection_no` to `paleobiology_search_occurrences` for the fauna at that locality
 - Typed errors: `missing_filter`, `conflicting_taxon_filter`, `incomplete_bbox`, `inverted_ma_range`, `pbdb_invalid_parameter` for a value PBDB cannot use (an unknown interval, or an unknown lithology sent as the only filter)
 
 ---
 
 ### `paleobiology_get_references` <sub>tool</sub>
 
-- Pass a nonempty list of positive integer `reference_nos` from occurrence or collection rows; the first 500 distinct IDs resolve in one PBDB request, and the rest come back in `remaining_reference_nos` for the next call
+- Pass a nonempty list of positive integer `reference_nos` from occurrence, collection, or matched taxon records; the first 500 distinct IDs resolve in one PBDB request, and the rest come back in `remaining_reference_nos` for the next call
 - Returns references in request order: `citation`, `title`, and `publication` converted from PBDB HTML to plain text with one entity decode, plus `year`, `authors`, `editors`, `volume`, `issue`, pages, `publisher`, `language`, and `doi` where recorded
 - Ids PBDB has no reference for land in `not_found` with a notice — a miss is a result, not an error
 
@@ -152,7 +154,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 
 ### `paleobiology://reference/{reference_no}` <sub>resource</sub>
 
-- Path param `reference_no` is a bare positive integer (regex-validated), from an occurrence or collection row
+- Path param `reference_no` is a bare positive integer (regex-validated), from an occurrence, collection, or matched taxon record
 - Returns the same record as one `paleobiology_get_references` entry plus a CC BY 4.0 `attribution` field
 - Typed error: `reference_not_found`
 
@@ -172,12 +174,12 @@ PBDB-specific:
 
 Agent-friendly output:
 
-- Two coordinate systems on every occurrence — modern lng/lat and paleo lng/lat, distinctly labeled, so an agent never plots a deep-time fossil on a modern coastline
+- Two coordinate systems on occurrence rows where recorded — modern lng/lat and paleo lng/lat, distinctly labeled, so an agent never plots a deep-time fossil on a modern coastline
 - Both temporal representations on every age — the named interval **and** its Ma boundaries
-- Provenance on every row: `reference_no` for `paleobiology_get_references`, plus CC BY attribution on tools and resources
+- Provenance where recorded: `reference_no` for `paleobiology_get_references`, plus CC BY attribution on tools and resources
 - Sparse upstream fields (paleo-coords, formation, `late_interval`) are omitted rather than zeroed
 
-Occurrence, collection, and diversity searches accept `country` as comma-separated two-letter country codes or PBDB continent codes, with leading `!` exclusion and `^` subtraction. Use `state` with `country`, and `county` with both, to distinguish places with the same name. PBDB locality records can lack either field. Formation filters preserve PBDB's stored-name, list, and wildcard matching; do not automatically remove words such as “Formation” or “Member”.
+Occurrence, collection, and diversity searches apply a named `interval` in preference to numeric age bounds and identify any ignored bounds in the notice. All three accept `country` as comma-separated two-letter country codes or PBDB continent codes, with leading `!` exclusion and `^` subtraction. Use `state` with `country`, and `county` with both, to distinguish places with the same name. PBDB locality records can lack either field. Formation filters preserve PBDB's stored-name, list, and wildcard matching; do not automatically remove words such as “Formation” or “Member”.
 
 The bundled [paleobiology-guide](./skills/paleobiology-guide/SKILL.md) covers identifier chaining, coverage checks, sampled turnover, and citation workflows. It ships with plugins, npm, Docker, and MCPB, and is served through MCP skill resources.
 

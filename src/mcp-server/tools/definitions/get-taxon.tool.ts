@@ -86,6 +86,14 @@ const TaxonOutputSchema = z.object({
     ),
   accepted_name: z.string().describe('PBDB accepted name (may differ from the searched name).'),
   name: z.string().describe('Matched PBDB taxon name.'),
+  reference_no: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'Reference PBDB used to enter the matched name, when reported. Pass to paleobiology_get_references.',
+    ),
   accepted_no: z
     .number()
     .int()
@@ -174,6 +182,7 @@ export function shapeTaxon(taxon: Taxon): TaxonOutput {
     last_appearance: taxon.range.last_appearance,
   };
   if (taxon.extant != null) out.extant = taxon.extant;
+  if (taxon.reference_no != null) out.reference_no = taxon.reference_no;
   if (taxon.parent_no != null) out.parent_no = taxon.parent_no;
   if (taxon.status) out.status = taxon.status;
   if (taxon.parent_name) out.parent_name = taxon.parent_name;
@@ -192,7 +201,7 @@ export function shapeTaxon(taxon: Taxon): TaxonOutput {
 export const getTaxonTool = tool('paleobiology_get_taxon', {
   title: 'paleobiology-mcp-server: get taxon record and fossil range',
   description:
-    'Resolve a taxon by name (e.g. "Tyrannosaurus") or integer taxon_no. The matched name, rank, parent, occurrence count and first/last appearance range describe taxon_no; accepted_no, accepted_name and accepted_rank identify PBDB\'s accepted taxon separately, and status carries its taxonomic opinion verbatim. Pass accepted_no as base_id to paleobiology_search_occurrences, paleobiology_get_diversity or paleobiology_search_collections for accepted-clade searches. Set show_children to page immediate child taxa with their own ranks and statuses.',
+    'Resolve a taxon by name (e.g. "Tyrannosaurus") or integer taxon_no. The matched name, rank, parent, occurrence count and first/last appearance range describe taxon_no; accepted_no, accepted_name and accepted_rank identify PBDB\'s accepted taxon separately, and status carries its taxonomic opinion verbatim. Pass reference_no, when present, to paleobiology_get_references for the publication PBDB used to enter the matched name. Pass accepted_no as base_id to paleobiology_search_occurrences, paleobiology_get_diversity or paleobiology_search_collections for accepted-clade searches. Set show_children to page immediate child taxa with their own ranks and statuses.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     name: blankAsUnset(z.string().optional()).describe(
@@ -336,6 +345,7 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
     ];
     if (result.occurrence_count != null) meta.push(`**occurrences:** ${result.occurrence_count}`);
     lines.push(meta.join(' | '));
+    if (result.reference_no != null) lines.push(`**reference_no:** ${result.reference_no}`);
     lines.push(
       `**accepted:** ${oneLine(result.accepted_name)} (#${result.accepted_no}, ${oneLine(result.accepted_rank)})`,
     );

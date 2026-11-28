@@ -17,7 +17,7 @@ export const taxonResource = resource('paleobiology://taxon/{taxon_no}', {
   name: 'Taxon record',
   title: 'paleobiology-mcp-server: taxon record',
   description:
-    "Read one matched taxon by integer taxon_no. Returns its name, own rank, classification, parent, occurrence count and first/last appearance range; accepted_no, accepted_name and accepted_rank identify the accepted taxon separately, and status carries PBDB's taxonomic opinion. Includes CC BY 4.0 attribution.",
+    "Read one matched taxon by integer taxon_no. Returns its name, own rank, classification, parent, occurrence count and first/last appearance range; accepted_no, accepted_name and accepted_rank identify the accepted taxon separately, and status carries PBDB's taxonomic opinion. When present, reference_no identifies the publication PBDB used to enter the matched name and resolves through paleobiology_get_references. Includes CC BY 4.0 attribution.",
   mimeType: 'application/json',
   params: z.object({
     taxon_no: z
@@ -42,7 +42,9 @@ export const taxonResource = resource('paleobiology://taxon/{taxon_no}', {
       taxon = await getPbdbService().getTaxon({ taxonNo, showChildren: false }, ctx);
     } catch (err) {
       if (isNotFoundError(err)) {
-        throw ctx.fail('taxon_not_found', `No taxon with taxon_no ${taxonNo}.`);
+        throw ctx.fail('taxon_not_found', `No taxon with taxon_no ${taxonNo}.`, {
+          ...ctx.recoveryFor('taxon_not_found'),
+        });
       }
       throw err;
     }

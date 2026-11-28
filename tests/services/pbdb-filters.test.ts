@@ -48,6 +48,38 @@ describe('PBDB request filters', () => {
     expect(url.searchParams.get('cc')).toBe('!EUR,^IS');
   });
 
+  it('passes recorded-name patterns and lithology to both occurrence requests', async () => {
+    const filter = {
+      matchName: 'Dynamosaurus %,_yrannosaurus rex',
+      lithology: 'carbonate,^bafflestone',
+      offset: 3,
+      limit: 2,
+    };
+    await service.searchOccurrences(filter, createMockContext());
+    await service.searchOccurrenceSet(filter, createMockContext());
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(2);
+    for (const [index, [url]] of fetchWithTimeout.mock.calls.entries()) {
+      const params = new URL(url).searchParams;
+      expect(params.get('match_name')).toBe('Dynamosaurus %,_yrannosaurus rex');
+      expect(params.get('lithology')).toBe('carbonate,^bafflestone');
+      expect(params.has('taxon_name')).toBe(false);
+      expect(params.get('offset')).toBe(index === 0 ? '3' : '0');
+    }
+  });
+
+  it('passes lithology alongside a diversity clade', async () => {
+    const filter = {
+      baseId: 38613,
+      lithology: 'mudstone,sandstone',
+      count: 'genera',
+      resolution: 'age',
+    } as const;
+    await service.getDiversity(filter, createMockContext());
+    const params = new URL(fetchWithTimeout.mock.calls[0]![0]).searchParams;
+    expect(params.get('lithology')).toBe('mudstone,sandstone');
+    expect(params.get('base_id')).toBe('txn:38613');
+  });
+
   it.each([false, true])(
     'maps diversity filters with recent=%s presence semantics',
     async (recent) => {

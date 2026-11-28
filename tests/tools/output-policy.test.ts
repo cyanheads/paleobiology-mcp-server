@@ -11,7 +11,12 @@ const acquire = vi.fn();
 const registerTable = vi.fn();
 const drop = vi.fn();
 const query = vi.fn();
+const fetchWithTimeout = vi.fn();
 let enabled = false;
+vi.mock('@cyanheads/mcp-ts-core/utils', async (importActual) => ({
+  ...(await importActual<typeof import('@cyanheads/mcp-ts-core/utils')>()),
+  fetchWithTimeout,
+}));
 vi.mock('@/services/pbdb/pbdb-service.js', async (importActual) => ({
   ...(await importActual<typeof import('@/services/pbdb/pbdb-service.js')>()),
   MAX_STAGED_OCCURRENCES: 50_000,
@@ -29,6 +34,7 @@ const { searchCollectionsTool } = await import(
 const { dataframeQueryTool } = await import(
   '@/mcp-server/tools/definitions/dataframe-query.tool.js'
 );
+const { PbdbService } = await import('@/services/pbdb/pbdb-service.js');
 const rows = Array.from({ length: 600 }, (_, occurrence_no) => ({
   occurrence_no,
   formation: 'F'.repeat(1000),
@@ -56,6 +62,36 @@ beforeEach(() => {
   }));
   acquire.mockResolvedValue({ canvasId: 'abcdefghij', isNew: false, registerTable, drop });
 });
+
+it.each([26, 100, 101])('preserves default whole-set staging at %i matches', async (total) => {
+  enabled = true;
+  searchOccurrences.mockResolvedValue({ rows: rows.slice(0, 25), meta: { recordsFound: total } });
+  searchOccurrenceSet.mockResolvedValue({
+    rows: rows.slice(0, total),
+    meta: { recordsFound: total },
+  });
+  const canvasId = 'abcdefghij';
+  const input = { base_name: 'Dinosauria', canvas_id: canvasId };
+  const result = await runToolContract(searchOccurrencesTool, input);
+  const stagedByDefault = total > 100;
+  expect(result.structuredContent).toMatchObject({
+    occurrences: expect.any(Array),
+    row_count: stagedByDefault ? total : 25,
+    spilled: stagedByDefault,
+    totalCount: total,
+  });
+  expect(result.content[0]).toMatchObject({
+    type: 'text',
+    text: expect.stringContaining(stagedByDefault ? 'spilled: yes' : 'spilled: no'),
+  });
+  expect(acquire).toHaveBeenCalledTimes(stagedByDefault ? 1 : 0);
+  expect(searchOccurrenceSet).toHaveBeenCalledTimes(stagedByDefault ? 1 : 0);
+
+  const explicit = await runToolContract(searchOccurrencesTool, { ...input, limit: 25 });
+  expect(explicit.structuredContent).toMatchObject({ row_count: total, spilled: true });
+  expect(acquire).toHaveBeenCalledTimes(stagedByDefault ? 2 : 1);
+});
+
 it('characterizes true totals and offset continuation without canvas', async () => {
   searchOccurrences.mockResolvedValue({ rows: [{ occurrence_no: 1 }], meta: { recordsFound: 3 } });
   const result = await runToolContract(searchOccurrencesTool, {
@@ -227,11 +263,40 @@ it('shares a bounded deadline between page, extra acquisition, and staging', asy
   expect(searchOccurrenceSet.mock.calls[0]?.[1].signal).toBe(pageSignal);
   expect(registerTable.mock.calls[0]?.[2].signal).toBe(pageSignal);
 });
-it('does not infer staging completeness without its own upstream total', async () => {
+it('keeps the inline page when the staging envelope remains malformed after retry', async () => {
+  enabled = true;
+  acquire.mockResolvedValue({ canvasId: 'abcdefghij', isNew: true, registerTable });
+  const service = new PbdbService({} as never);
+  searchOccurrenceSet.mockImplementation(service.searchOccurrenceSet.bind(service));
+  fetchWithTimeout.mockImplementation(async () => Response.json({ records: rows.slice(0, 5) }));
+  vi.useFakeTimers();
+  try {
+    const pending = runToolContract(searchOccurrencesTool, {
+      base_name: 'Dinosauria',
+      limit: 600,
+    });
+    const [result] = await Promise.all([pending, vi.runAllTimersAsync()]);
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      occurrences: rows,
+      row_count: 600,
+      spilled: false,
+      totalCount: 700,
+      notice: expect.stringContaining('Retry this first page to stage the set'),
+    });
+    expect(JSON.stringify(result.content)).toContain('Retry this first page to stage the set');
+    expect(fetchWithTimeout.mock.calls.length).toBeGreaterThan(1);
+    expect(drop).toHaveBeenCalledOnce();
+    expect(registerTable).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it('uses the staging total for SQL coverage and the inline total for paging', async () => {
   enabled = true;
   searchOccurrenceSet.mockResolvedValue({
     rows: rows.slice(0, 5),
-    meta: { warnings: ['staging warning'] },
+    meta: { recordsFound: 701, warnings: ['staging warning'] },
   });
   const result = await runToolContract(searchOccurrencesTool, {
     base_name: 'Dinosauria',
@@ -239,10 +304,12 @@ it('does not infer staging completeness without its own upstream total', async (
   });
   expect(result.structuredContent).toMatchObject({
     row_count: 5,
-    totalCount: 700,
-    notice: expect.stringContaining('completeness is unknown'),
+    totalCount: 701,
+    notice: expect.stringContaining('5 of 701 matching occurrences'),
   });
   expect(JSON.stringify(result.content)).toContain('staging warning');
+  expect(JSON.stringify(result.content)).toContain('5 of 701 matching occurrences');
+  expect(JSON.stringify(result.content)).toContain('of 700');
   expect(JSON.stringify(result)).not.toContain('contains all');
 });
 it('keeps caller cancellation when cleanup itself fails', async () => {

@@ -59,7 +59,7 @@ describe('paleobiology://reference/{reference_no}', () => {
     expect(err.data).toEqual({
       reason: 'reference_not_found',
       recovery: {
-        hint: 'Take a reference_no from a paleobiology_search_occurrences or paleobiology_search_collections row, then retry.',
+        hint: 'Take a reference_no from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections, then retry.',
       },
     });
   });

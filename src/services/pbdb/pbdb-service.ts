@@ -84,7 +84,6 @@ import type {
   OccurrenceSearch,
   PbdbCollectionRecord,
   PbdbDiversityRecord,
-  PbdbEnvelope,
   PbdbIntervalRecord,
   PbdbOccurrenceRecord,
   PbdbReferenceName,
@@ -108,6 +107,16 @@ const SHOW_BLOCKS = {
   taxa: 'class,app,size,parent',
   collections: 'loc,strat,lith,env,time,paleoloc',
 } as const;
+
+type CountedList = 'occs/list' | 'colls/list';
+
+const EnvelopeSchema = z.object({
+  errors: z.array(z.string()).optional(),
+  records: z.unknown().optional(),
+  records_found: z.unknown().optional(),
+  summary: z.unknown().optional(),
+  warnings: z.array(z.string()).optional(),
+});
 
 /**
  * Immediate children returned per `getTaxon` call. PBDB's `taxa/list` has no
@@ -197,6 +206,19 @@ export class PbdbService {
    * producing error-level noise.
    */
   private get<T>(
+    path: CountedList,
+    params: Record<string, string | number | undefined>,
+    ctx: Context,
+    operation: string,
+  ): Promise<PbdbResponse<T, PbdbSearchMeta>>;
+  private get<T>(
+    path: string,
+    params: Record<string, string | number | undefined>,
+    ctx: Context,
+    operation: string,
+    expectedStatuses?: number[],
+  ): Promise<PbdbResponse<T>>;
+  private get<T>(
     path: string,
     params: Record<string, string | number | undefined>,
     ctx: Context,
@@ -208,6 +230,10 @@ export class PbdbService {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== '') url.searchParams.set(k, String(v));
     }
+    // These searches expose the true total. Bind its request and validation to the same endpoints.
+    const pageOffset =
+      path === 'occs/list' || path === 'colls/list' ? Number(params.offset ?? 0) : undefined;
+    if (pageOffset !== undefined) url.searchParams.set('rowcount', '1');
 
     const reqCtx = requestContextService.createRequestContext({
       operation,
@@ -231,7 +257,7 @@ export class PbdbService {
           throw sanitizeUpstreamError(err, operation);
         }
         const text = await response.text();
-        return this.parseEnvelope<T>(text, operation);
+        return this.parseEnvelope<T>(text, operation, pageOffset);
       },
       {
         operation,
@@ -248,18 +274,21 @@ export class PbdbService {
    * reclassify. An HTML body means an upstream hiccup (transient).
    *
    * `errors[]` arrives INSTEAD of a result; `warnings[]` arrives ALONGSIDE one and
-   * is carried out on {@link PbdbSearchMeta} rather than raised — the call
-   * succeeded, PBDB just ignored part of the query.
+   * is carried with the records because PBDB may have ignored part of the query.
    */
-  private parseEnvelope<T>(text: string, operation: string): PbdbResponse<T> {
+  private parseEnvelope<T>(
+    text: string,
+    operation: string,
+    pageOffset: number | undefined,
+  ): PbdbResponse<T> {
     if (/^\s*<(!doctype\s+html|html[\s>])/i.test(text)) {
       throw serviceUnavailable(
         `PBDB returned HTML instead of JSON during ${operation} — likely a transient upstream issue.`,
       );
     }
-    let body: PbdbEnvelope<T>;
+    let json: unknown;
     try {
-      body = JSON.parse(text) as PbdbEnvelope<T>;
+      json = JSON.parse(text);
     } catch (err) {
       throw serviceUnavailable(
         `PBDB returned an unparseable response during ${operation}.`,
@@ -269,17 +298,42 @@ export class PbdbService {
         },
       );
     }
-    if (body.errors && body.errors.length > 0 && (!body.records || body.records.length === 0)) {
+    const parsed = EnvelopeSchema.safeParse(json);
+    if (!parsed.success) {
+      throw serviceUnavailable(`PBDB returned an invalid response envelope during ${operation}.`);
+    }
+    const body = parsed.data;
+    if (
+      body.errors?.length &&
+      (body.records == null || (Array.isArray(body.records) && !body.records.length))
+    ) {
       // Caller-level "not found" — message carries PBDB's own text.
       throw notFound(body.errors.join('; '), { reason: 'pbdb_not_found' });
     }
-    const meta: PbdbSearchMeta = {};
-    if (body.warnings && body.warnings.length > 0) meta.warnings = body.warnings;
-    if (typeof body.records_found === 'number') meta.recordsFound = body.records_found;
-    if (typeof body.records_returned === 'number') meta.recordsReturned = body.records_returned;
-    const result: PbdbResponse<T> = { records: body.records ?? [], meta };
+    if (!Array.isArray(body.records)) {
+      throw serviceUnavailable(`PBDB returned no records array during ${operation}.`);
+    }
+
+    const meta = body.warnings?.length ? { warnings: body.warnings } : {};
+    const result: PbdbResponse<T> = { records: body.records, meta };
     if (body.summary !== undefined) result.summary = body.summary;
-    return result;
+    if (pageOffset === undefined) return result;
+
+    // PBDB can report negative records_returned past the end. Use the array for page length.
+    const total = body.records_found;
+    if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) {
+      throw serviceUnavailable(`PBDB returned an invalid records_found count during ${operation}.`);
+    }
+    if (body.records.length === 0 && pageOffset < total) {
+      throw serviceUnavailable(
+        `PBDB returned an empty page at offset ${pageOffset} within ${total} reported matches during ${operation}.`,
+      );
+    }
+    const countedResult: PbdbResponse<T, PbdbSearchMeta> = {
+      ...result,
+      meta: { ...meta, recordsFound: total },
+    };
+    return countedResult;
   }
 
   // ── Occurrences ─────────────────────────────────────────────────────────────
@@ -308,18 +362,16 @@ export class PbdbService {
       show: SHOW_BLOCKS.occurrences,
       limit,
       offset,
-      // Ask PBDB for the true match count so the caller can state the exact
-      // remainder instead of inferring truncation from a full page. It is
-      // independent of `offset`, so the same total anchors every page.
-      rowcount: 1,
       base_name: filter.baseName,
       base_id: baseIdParam(filter.baseId),
       taxon_name: filter.taxonName,
+      match_name: filter.matchName,
       coll_id: filter.collectionNo,
       cc: filter.country,
       state: filter.state,
       county: filter.county,
       formation: filter.formation,
+      lithology: filter.lithology,
       interval: filter.interval,
       max_ma: filter.maxMa,
       min_ma: filter.minMa,
@@ -443,6 +495,7 @@ export class PbdbService {
         state: filter.state,
         county: filter.county,
         formation: filter.formation,
+        lithology: filter.lithology,
         envtype: filter.environment ? envtypeFor(filter.environment) : undefined,
         lngmin: filter.lngmin,
         lngmax: filter.lngmax,
@@ -482,9 +535,6 @@ export class PbdbService {
       county: filter.county,
       limit: cap,
       offset: filter.offset,
-      // Ask PBDB for the true match count so truncation is known, not inferred
-      // from a full page (a final page that exactly fills `limit` is not truncated).
-      rowcount: 1,
       base_name: filter.baseName,
       base_id: baseIdParam(filter.baseId),
       interval: filter.interval,
@@ -510,14 +560,10 @@ export class PbdbService {
       collections,
       shown,
       offset: filter.offset,
-      // With the true total known, truncation is a fact: records remain only when
-      // this page ends before the total. Without it (PBDB omitted `records_found`),
-      // fall back to the page-filled heuristic, which over-reports a final full page.
-      truncated:
-        meta.recordsFound != null ? filter.offset + shown < meta.recordsFound : shown >= cap,
+      total: meta.recordsFound,
+      truncated: filter.offset + shown < meta.recordsFound,
       cap,
     };
-    if (meta.recordsFound != null) result.total = meta.recordsFound;
     if (meta.warnings) result.warnings = meta.warnings;
     return result;
   }
@@ -651,6 +697,11 @@ const CompactTaxonSchema = z.object({
     .optional(),
   acr: z.union([z.number(), z.string()]).optional(),
   acn: z.string().optional(),
+  rid: z
+    .string()
+    .regex(/^ref:[1-9][0-9]*$/)
+    .optional()
+    .catch(undefined),
   tdf: z.string().optional(),
   ext: z.string().optional(),
   noc: z.union([z.number(), z.string()]).optional(),
@@ -731,6 +782,7 @@ function readCompactTaxon(raw: unknown): PbdbTaxonRecord {
   };
   if (r.ext === '0' || r.ext === '1') record.is_extant = r.ext === '1' ? 'extant' : 'extinct';
   if (r.tdf != null) record.difference = r.tdf;
+  if (r.rid != null) record.reference_no = r.rid.slice(4);
   if (r.noc != null) record.n_occs = r.noc;
   if (r.par != null) record.parent_no = r.par.slice(4);
   if (r.prl != null) record.parent_name = r.prl;
@@ -765,6 +817,10 @@ export function normalizeTaxon(r: PbdbTaxonRecord): Taxon {
   if (r.taxon_name) t.name = r.taxon_name;
   if (r.accepted_rank) t.accepted_rank = r.accepted_rank;
   if (r.difference) t.status = r.difference;
+  const referenceNo = intId(r.reference_no);
+  if (referenceNo != null && Number.isSafeInteger(referenceNo) && referenceNo > 0) {
+    t.reference_no = referenceNo;
+  }
   // An accepted rank describes the matched record only when the identities agree.
   const rank =
     r.taxon_rank || (acceptedNo == null || acceptedNo === t.taxon_no ? r.accepted_rank : undefined);
@@ -909,8 +965,13 @@ export function normalizeCollection(r: PbdbCollectionRecord): Collection {
   // PBDB quotes some lithology/environment values — strip wrapping quotes.
   const lith = unquote(r.lithology1);
   if (lith) c.lithology = lith;
+  const secondaryLithology = unquote(r.lithology2);
+  if (secondaryLithology) c.secondary_lithology = secondaryLithology;
   const lithDesc = unquote(r.lithdescript);
-  if (lithDesc) c.lithology_description = lithDesc;
+  if (lithDesc) {
+    const description = htmlText(lithDesc, 'paragraphs');
+    if (description) c.lithology_description = description;
+  }
   const env = unquote(r.environment);
   if (env) c.environment = env;
   if (r.cc) c.cc = r.cc;
@@ -934,15 +995,15 @@ export function normalizeReference(r: PbdbReferenceRecord): Reference {
   if (referenceNo == null || !r.formatted) {
     throw serviceUnavailable('PBDB returned a reference without its id or formatted citation.');
   }
-  const ref: Reference = { reference_no: referenceNo, citation: referenceText(r.formatted) };
+  const ref: Reference = { reference_no: referenceNo, citation: htmlText(r.formatted) };
   if (r.publication_type) ref.publication_type = r.publication_type;
-  if (r.reftitle) ref.title = referenceText(r.reftitle);
+  if (r.reftitle) ref.title = htmlText(r.reftitle);
   if (r.pubyr) ref.year = r.pubyr;
   const authors = referenceNames(r.author);
   if (authors) ref.authors = authors;
   const editors = referenceNames(r.editors);
   if (editors) ref.editors = editors;
-  if (r.pubtitle) ref.publication = referenceText(r.pubtitle);
+  if (r.pubtitle) ref.publication = htmlText(r.pubtitle);
   if (r.pubvol) ref.volume = r.pubvol;
   if (r.pubno) ref.issue = r.pubno;
   if (r.firstpage) ref.first_page = r.firstpage;
@@ -953,30 +1014,54 @@ export function normalizeReference(r: PbdbReferenceRecord): Reference {
   return ref;
 }
 
-/** Decode HTML text events once, retaining literal text and original line breaks. */
-function referenceText(html: string): string {
+/** Decode HTML text events once, with optional paragraph layout for free text. */
+function htmlText(html: string, layout: 'inline' | 'paragraphs' = 'inline'): string {
   const chunks: string[] = [];
+  let paragraphBoundary = false;
+  const beginParagraph = () => {
+    if (!paragraphBoundary) return;
+    if (chunks.length > 0) chunks.push('\n\n');
+    paragraphBoundary = false;
+  };
+  const append = (text: string) => {
+    if (paragraphBoundary && !text.trim()) return;
+    beginParagraph();
+    chunks.push(text);
+  };
   // Only lexical text is needed; tree construction would add nesting-dependent work.
   const tokenizer = new Tokenizer(
     { decodeEntities: true },
     {
       ontext: (start, end) => {
-        chunks.push(html.slice(start, end));
+        append(html.slice(start, end));
       },
       ontextentity: (codepoint) => {
-        chunks.push(String.fromCodePoint(codepoint));
+        append(String.fromCodePoint(codepoint));
       },
       onattribdata() {},
       onattribentity() {},
       onattribend() {},
       onattribname() {},
       oncdata() {},
-      onclosetag() {},
+      onclosetag(start, end) {
+        if (layout === 'paragraphs' && html.slice(start, end).toLowerCase() === 'p') {
+          paragraphBoundary = true;
+        }
+      },
       oncomment() {},
       ondeclaration() {},
       onend() {},
       onopentagend() {},
-      onopentagname() {},
+      onopentagname(start, end) {
+        if (layout === 'paragraphs') {
+          const tag = html.slice(start, end).toLowerCase();
+          if (tag === 'p') paragraphBoundary = true;
+          if (tag === 'br') {
+            beginParagraph();
+            chunks.push('\n');
+          }
+        }
+      },
       onprocessinginstruction() {},
       onselfclosingtag() {},
     },

@@ -80,6 +80,108 @@ describe('paleobiology_get_diversity', () => {
     expect(result.bins[0]).toMatchObject({ originations: 1276, extinctions: 1328 });
   });
 
+  it('passes lithology unchanged and keeps ignored-filter guidance on both surfaces', async () => {
+    getDiversity.mockResolvedValue({ bins: [], warnings: ['unknown lithology type'] });
+    const result = await runToolContract(getDiversityTool, {
+      base_id: 38613,
+      lithology: 'carbonate,^bafflestone',
+    });
+    expect(result.structuredContent).toMatchObject({
+      bins: [],
+      notice: expect.stringContaining('lithology=carbonate,^bafflestone'),
+    });
+    expect(renderText(result.content)).toContain('unknown lithology type');
+    expect(renderText(result.content)).toContain('lithology=carbonate,^bafflestone');
+    expect(getDiversity).toHaveBeenCalledWith(
+      expect.objectContaining({ lithology: 'carbonate,^bafflestone' }),
+      expect.anything(),
+    );
+  });
+
+  it('keeps PBDB’s Barremian implied count separate from sampled and range-through counts', async () => {
+    getDiversity.mockResolvedValue({
+      bins: [
+        {
+          interval: 'Barremian',
+          max_ma: 125.77,
+          min_ma: 121.4,
+          sampled_in_bin: 0,
+          implied: 1,
+          originations: 0,
+          extinctions: 0,
+          range_through: 0,
+          n_occurrences: 1,
+        },
+      ],
+    });
+    const result = await runToolContract(getDiversityTool, {
+      base_name: 'Tyrannosauridae',
+      interval: 'Cretaceous',
+      resolution: 'age',
+    });
+    expect(result.structuredContent).toMatchObject({
+      bins: [{ sampled_in_bin: 0, implied: 1, range_through: 0 }],
+    });
+    expect(renderText(result.content)).toContain(
+      '| Barremian | 125.77–121.4 | 0 | 1 | 0 | 0 | 0 | 1 |',
+    );
+  });
+
+  it('explains the implied count separately from range-through in the schema and notices', async () => {
+    getDiversity.mockResolvedValue({ bins: [cretaceousBin] });
+    const result = await runToolContract(getDiversityTool, { base_id: 38613 });
+    const schema = getDiversityTool.output.shape.bins.element.shape;
+    expect(schema.implied.description).toContain('imprecisely identified occurrences');
+    expect(schema.range_through.description).toContain('crosses both boundaries');
+    expect(result.structuredContent).toMatchObject({
+      notice: expect.stringContaining('imprecisely identified occurrences'),
+    });
+    expect(renderText(result.content)).toContain('imprecisely identified occurrences');
+    expect(renderText(result.content)).toContain('crosses both boundaries');
+  });
+
+  it.each([
+    {
+      input: { interval: 'Maastrichtian', max_ma: 10, min_ma: 5 },
+      mentioned: 'max_ma=10 and min_ma=5',
+      bins: [cretaceousBin],
+    },
+    { input: { interval: 'Maastrichtian', min_ma: 0 }, mentioned: 'min_ma=0', bins: [] },
+    { input: { interval: 'Maastrichtian', max_ma: 10 }, mentioned: 'max_ma=10', bins: [] },
+  ])(
+    'discloses ignored bounds with interval and other guidance ($mentioned)',
+    async ({ input, mentioned, bins }) => {
+      getDiversity.mockResolvedValue({ bins, warnings: ['some locality was not recognized'] });
+      const result = await runToolContract(getDiversityTool, { base_id: 38613, ...input });
+      expect(result.structuredContent).toMatchObject({ bins });
+      for (const surface of [
+        (result.structuredContent as { notice: string }).notice,
+        renderText(result.content),
+      ]) {
+        expect(surface).toContain(`interval takes precedence over ${mentioned}.`);
+        expect(surface).toContain('some locality was not recognized');
+        if (bins.length === 0) {
+          expect(surface).toContain('Applied selectors:');
+          expect(surface.split('Applied selectors:')[1]).not.toMatch(/m(?:ax|in)_ma=/);
+        }
+      }
+    },
+  );
+
+  it.each([
+    { interval: 'Maastrichtian' },
+    { max_ma: 10, min_ma: 5 },
+    { interval: ' ', max_ma: 10 },
+  ])('does not report precedence for a single time selector (%o)', async (input) => {
+    getDiversity.mockResolvedValue({ bins: [] });
+    const result = await runToolContract(getDiversityTool, { base_id: 38613, ...input });
+    expect(result.isError).toBeFalsy();
+    expect((result.structuredContent as { notice: string }).notice).not.toContain(
+      'takes precedence',
+    );
+    expect(renderText(result.content)).not.toContain('takes precedence');
+  });
+
   it.each([false, true])(
     'discloses sampled turnover and recent=%s on both surfaces',
     async (recent) => {

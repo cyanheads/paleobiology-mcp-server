@@ -354,7 +354,7 @@ describe('PbdbService not-found reclassification', () => {
     expect(fetchWithTimeout.mock.calls[0]?.[3]).toMatchObject({ expectedStatuses: [400, 404] });
 
     fetchWithTimeout.mockReset();
-    fetchWithTimeout.mockResolvedValue(okJson({ records: [] }));
+    fetchWithTimeout.mockResolvedValue(okJson({ records: [], records_found: 0 }));
     await service.searchOccurrences({ limit: 10, offset: 0, baseName: 'Canis' }, ctx);
     expect(fetchWithTimeout.mock.calls[0]?.[3]).toMatchObject({ expectedStatuses: [] });
   });
@@ -391,7 +391,7 @@ describe('PbdbService not-found reclassification', () => {
   });
 
   it('returns an empty list (not an error) when a search yields no occurrences', async () => {
-    fetchWithTimeout.mockResolvedValue(okJson({ records: [] }));
+    fetchWithTimeout.mockResolvedValue(okJson({ records: [], records_found: 0 }));
     const ctx = createMockContext();
     const { rows } = await service.searchOccurrences({ limit: 100, offset: 0 }, ctx);
     expect(rows).toEqual([]);
@@ -400,6 +400,7 @@ describe('PbdbService not-found reclassification', () => {
   it('parses a successful records[] payload into normalized occurrences', async () => {
     fetchWithTimeout.mockResolvedValue(
       okJson({
+        records_found: 1,
         records: [
           {
             occurrence_no: '139292',
@@ -420,7 +421,7 @@ describe('PbdbService not-found reclassification', () => {
   });
 
   it('passes coll_id to PBDB when a collection_no filter is set (drilldown)', async () => {
-    fetchWithTimeout.mockResolvedValue(okJson({ records: [] }));
+    fetchWithTimeout.mockResolvedValue(okJson({ records: [], records_found: 0 }));
     const ctx = createMockContext();
     await service.searchOccurrences({ limit: 50, offset: 0, collectionNo: 11917 }, ctx);
     const url = fetchWithTimeout.mock.calls[0]?.[0] as URL;
@@ -505,7 +506,7 @@ describe('PbdbService not-found reclassification', () => {
   });
 
   it('sends offset on the occurrence query (#14)', async () => {
-    fetchWithTimeout.mockResolvedValue(okJson({ records: [] }));
+    fetchWithTimeout.mockResolvedValue(okJson({ records: [], records_found: 0 }));
     const ctx = createMockContext();
     await service.searchOccurrences({ limit: 50, offset: 150, baseName: 'Dinosauria' }, ctx);
     const url = fetchWithTimeout.mock.calls[0]?.[0] as URL;
@@ -516,7 +517,11 @@ describe('PbdbService not-found reclassification', () => {
   });
 
   it('renders baseId as PBDB txn:<n> on all three taxon-filtered endpoints (#20)', async () => {
-    fetchWithTimeout.mockResolvedValue(okJson({ records: [] }));
+    fetchWithTimeout.mockImplementation(async (url: URL) =>
+      okJson(
+        url.searchParams.has('rowcount') ? { records: [], records_found: 0 } : { records: [] },
+      ),
+    );
     const ctx = createMockContext();
 
     await service.searchOccurrences({ limit: 10, offset: 0, baseId: 38613 }, ctx);
@@ -657,12 +662,116 @@ describe('PbdbService envelope metadata (warnings + rowcount totals)', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   /** A fake `colls/list` page of n rows, numbered from 1. */
   function collectionRows(n: number): { collection_no: string }[] {
     return Array.from({ length: n }, (_, i) => ({ collection_no: String(i + 1) }));
   }
+
+  it('accepts a successful empty page and preserves its zero count', async () => {
+    fetchWithTimeout.mockResolvedValueOnce(
+      okJson({ elapsed_time: 0.0013, records_found: 0, records_returned: 0, records: [] }),
+    );
+    await expect(
+      service.searchCollections(
+        { limit: 1, offset: 0, formation: 'Hell Creek' },
+        createMockContext(),
+      ),
+    ).resolves.toMatchObject({ collections: [], shown: 0, total: 0, truncated: false });
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a PBDB error envelope even when a counted search requested records_found', async () => {
+    fetchWithTimeout.mockResolvedValueOnce(
+      okJson({ errors: ['No records found for the specified query.'] }),
+    );
+    await expect(
+      service.searchCollections(
+        { limit: 1, offset: 0, formation: 'Hell Creek' },
+        createMockContext(),
+      ),
+    ).rejects.toMatchObject({
+      code: JsonRpcErrorCode.NotFound,
+      data: { reason: 'pbdb_not_found' },
+    });
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { payload: null },
+    { payload: 'offline' },
+    { payload: [] },
+    { payload: { status: 'offline' } },
+    { payload: { records: {} } },
+  ])(
+    'retries a malformed reference envelope ($payload) and throws ServiceUnavailable',
+    async ({ payload }) => {
+      vi.useFakeTimers();
+      fetchWithTimeout.mockImplementation(() => Promise.resolve(okJson(payload)));
+      const rejected = expect(
+        service.getReferences([10350], createMockContext()),
+      ).rejects.toMatchObject({
+        code: JsonRpcErrorCode.ServiceUnavailable,
+      });
+      await Promise.all([rejected, vi.runAllTimersAsync()]);
+      expect(fetchWithTimeout.mock.calls.length).toBeGreaterThan(1);
+    },
+  );
+
+  it.each([undefined, -1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1])(
+    'retries an invalid list count (%j) on both search endpoints',
+    async (records_found) => {
+      vi.useFakeTimers();
+      fetchWithTimeout.mockImplementation(() =>
+        Promise.resolve(okJson({ records: [], records_found })),
+      );
+      const filter = { limit: 1, offset: 2, formation: 'Hell Creek' };
+      for (const search of [
+        service.searchOccurrences.bind(service),
+        service.searchCollections.bind(service),
+      ]) {
+        fetchWithTimeout.mockClear();
+        const rejected = expect(search(filter, createMockContext())).rejects.toMatchObject({
+          code: JsonRpcErrorCode.ServiceUnavailable,
+        });
+        await Promise.all([rejected, vi.runAllTimersAsync()]);
+        expect(fetchWithTimeout.mock.calls.length).toBeGreaterThan(1);
+      }
+    },
+  );
+
+  it.each(['searchOccurrences', 'searchCollections'] as const)(
+    '%s retries an empty page inside the reported match set',
+    async (search) => {
+      vi.useFakeTimers();
+      fetchWithTimeout.mockResolvedValue(
+        okJson({ records: [], records_found: 3, records_returned: -1 }),
+      );
+      const rejected = expect(
+        service[search]({ formation: 'Hell Creek', limit: 2, offset: 1 }, createMockContext()),
+      ).rejects.toMatchObject({ code: JsonRpcErrorCode.ServiceUnavailable });
+      await Promise.all([rejected, vi.runAllTimersAsync()]);
+      expect(fetchWithTimeout.mock.calls.length).toBeGreaterThan(1);
+    },
+  );
+
+  it('recovers when repeated malformed list responses give way to a valid page', async () => {
+    vi.useFakeTimers();
+    fetchWithTimeout
+      .mockResolvedValueOnce(okJson({ status: 'offline' }))
+      .mockResolvedValueOnce(okJson({ records: [{ occurrence_no: 7 }] }))
+      .mockResolvedValueOnce(okJson({ records: [{ occurrence_no: 12 }], records_found: 5 }));
+    const resolved = expect(
+      service.searchOccurrences(
+        { limit: 1, offset: 2, formation: 'Hell Creek' },
+        createMockContext(),
+      ),
+    ).resolves.toEqual({ rows: [{ occurrence_no: 12 }], meta: { recordsFound: 5 } });
+    await Promise.all([resolved, vi.runAllTimersAsync()]);
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(3);
+  });
 
   it('requests rowcount on both list searches so PBDB reports the true match count', async () => {
     fetchWithTimeout.mockResolvedValue(okJson({ records: [], records_found: 0 }));

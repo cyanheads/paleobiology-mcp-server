@@ -115,7 +115,7 @@ describe('paleobiology_get_references', () => {
     expect(out.references.map((r) => r.reference_no)).toEqual([149]);
     expect(out.not_found).toEqual([999999999]);
     const notice =
-      'PBDB has no reference for reference_no 999999999. Take reference_no values from paleobiology_search_occurrences or paleobiology_search_collections rows.';
+      'PBDB has no reference for reference_no 999999999. Take reference_no values from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections.';
     expect(out.notice).toBe(notice);
     expect(text(result)).toContain(notice);
     expect(text(result)).toContain('**not_found:** 999999999');
@@ -136,7 +136,7 @@ describe('paleobiology_get_references', () => {
     const out = result.structuredContent as Out;
     expect(out.not_found).toEqual([999999998, 999999999]);
     expect(out.notice).toBe(
-      'PBDB has no reference for reference_nos 999999998, 999999999. Take reference_no values from paleobiology_search_occurrences or paleobiology_search_collections rows.',
+      'PBDB has no reference for reference_nos 999999998, 999999999. Take reference_no values from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections.',
     );
   });
 
@@ -192,7 +192,7 @@ describe('paleobiology_get_references', () => {
     const out = result.structuredContent as Out;
     expect(out.not_found).toEqual([2000]);
     expect(out.notice).toBe(
-      'PBDB has no reference for reference_no 2000. Take reference_no values from paleobiology_search_occurrences or paleobiology_search_collections rows. ' +
+      'PBDB has no reference for reference_no 2000. Take reference_no values from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections. ' +
         'Looked up the first 500 of 501 distinct reference_nos. Call paleobiology_get_references again with remaining_reference_nos for the rest.',
     );
   });

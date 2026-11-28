@@ -194,23 +194,6 @@ export interface PbdbTimescaleRecord {
 }
 
 /**
- * Envelope every PBDB JSON response shares.
- *
- * `records_found` / `records_returned` appear only when the request carried
- * `rowcount`. `warnings[]` rides ALONGSIDE a successful result (HTTP 200 with a
- * full `records[]`) — unlike `errors[]`, which replaces one.
- */
-export interface PbdbEnvelope<T> {
-  elapsed_time?: number;
-  errors?: string[];
-  records?: T[];
-  records_found?: number;
-  records_returned?: number;
-  summary?: unknown;
-  warnings?: string[];
-}
-
-/**
  * The non-record metadata a PBDB envelope carries.
  *
  * `warnings` is PBDB's channel for "I ignored something you sent" — an
@@ -218,22 +201,19 @@ export interface PbdbEnvelope<T> {
  * unfiltered set comes back with HTTP 200, so a discarded warning reads as a
  * genuine match. An unmatched taxon name warns too, which is what separates
  * "your name was a typo" from "valid query, nothing overlapped".
- *
- * `recordsFound` is the true upstream match count, independent of
- * `limit`/`offset`. `recordsReturned` is PBDB's own count for the page and is
- * NOT trustworthy — PBDB reports it as `limit - (offset - records_found)`, which
- * goes NEGATIVE once `offset` runs past the end (offset 200 of 84 matches →
- * `records_returned: -116`). Count the parsed rows instead.
  */
-export interface PbdbSearchMeta {
-  recordsFound?: number;
-  recordsReturned?: number;
+export interface PbdbResponseMeta {
   warnings?: string[];
 }
 
+/** List searches request the exact match count, independent of the page limit and offset. */
+export interface PbdbSearchMeta extends PbdbResponseMeta {
+  recordsFound: number;
+}
+
 /** A parsed PBDB envelope — the records plus the envelope metadata alongside them. */
-export interface PbdbResponse<T> {
-  meta: PbdbSearchMeta;
+export interface PbdbResponse<T, Meta extends PbdbResponseMeta = PbdbResponseMeta> {
+  meta: Meta;
   records: T[];
   summary?: unknown;
 }
@@ -315,6 +295,7 @@ export interface Taxon {
     last_appearance: AppearanceWindow;
   };
   rank?: TaxonRank;
+  reference_no?: number;
   status?: string;
   taxon_no: number;
 }
@@ -393,6 +374,7 @@ export interface Collection {
   paleolng?: number;
   paleomodel?: string;
   reference_no?: number;
+  secondary_lithology?: string;
   state?: string;
 }
 
@@ -411,8 +393,11 @@ export interface OccurrenceFilter {
   latmax?: number;
   latmin?: number;
   limit: number;
+  lithology?: string;
   lngmax?: number;
   lngmin?: number;
+  /** Matches recorded names syntactically, including PBDB comma lists and wildcards. */
+  matchName?: string;
   maxMa?: number;
   minMa?: number;
   /** Rows to skip before this page — PBDB `offset`, paired with `limit`. */
@@ -472,6 +457,7 @@ export interface DiversityFilter {
   interval?: string;
   latmax?: number;
   latmin?: number;
+  lithology?: string;
   lngmax?: number;
   lngmin?: number;
   maxMa?: number;
@@ -493,7 +479,7 @@ export interface CollectionResult {
   /** Number of rows returned in this page. */
   shown: number;
   /** True upstream match count (PBDB `records_found`), independent of limit/offset. */
-  total?: number;
+  total: number;
   /** True when records remain past this page — `offset + shown < total`. */
   truncated: boolean;
   /** Non-fatal upstream warnings — a filter value PBDB did not recognize and ignored. */

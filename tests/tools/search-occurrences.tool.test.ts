@@ -42,9 +42,8 @@ const { searchOccurrencesTool } = await import(
 /**
  * Make searchOccurrences hand back these rows plus the upstream metadata that
  * rides alongside them — `recordsFound` (PBDB's true match count) and `warnings`.
- * An empty meta stands for an envelope with no rowcount block.
  */
-function stubRows(rows: Occurrence[], meta: PbdbSearchMeta = {}): void {
+function stubRows(rows: Occurrence[], meta: PbdbSearchMeta = { recordsFound: rows.length }): void {
   searchOccurrences.mockResolvedValue({ rows, meta });
   searchOccurrenceSet.mockResolvedValue({ rows, meta });
 }
@@ -73,6 +72,143 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
     searchOccurrences.mockReset();
     getCanvas.mockReset();
     getCanvas.mockReturnValue(undefined); // canvas disabled
+  });
+
+  it('preserves the taxonomically resolved synonym match', async () => {
+    stubRows([{ ...tRex, occurrence_no: 139293, identified_name: 'cf. Tyrannosaurus rex' }], {
+      recordsFound: 70,
+    });
+    const result = await runToolContract(searchOccurrencesTool, {
+      taxon_name: 'Dynamosaurus imperiosus',
+      limit: 1,
+      offset: 1,
+    });
+    expect(result.structuredContent).toMatchObject({
+      totalCount: 70,
+      occurrences: [{ occurrence_no: 139293 }],
+    });
+    expect(renderText(result.content)).toContain('cf. Tyrannosaurus rex');
+    expect(searchOccurrences).toHaveBeenCalledWith(
+      { taxonName: 'Dynamosaurus imperiosus', limit: 1, offset: 1 },
+      expect.anything(),
+    );
+  });
+
+  it('forwards a recorded-name pattern and renders the actual identification', async () => {
+    stubRows([
+      { ...tRex, occurrence_no: 464520, identified_name: 'Dynamosaurus imperiosus n. gen. n. sp.' },
+    ]);
+    const input = { match_name: 'Dynamosaurus %', limit: 1 };
+    const result = await runToolContract(searchOccurrencesTool, input);
+    expect(result.structuredContent).toMatchObject({
+      occurrences: [{ occurrence_no: 464520 }],
+      totalCount: 1,
+    });
+    expect(renderText(result.content)).toContain('Dynamosaurus imperiosus n. gen. n. sp.');
+    expect(searchOccurrences).toHaveBeenCalledWith(
+      { matchName: 'Dynamosaurus %', limit: 1, offset: 0 },
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    { base_id: 94110, taxon_name: 'Dynamosaurus imperiosus' },
+    { base_name: 'Ammonoidea', taxon_name: 'Dynamosaurus imperiosus' },
+    { base_name: 'Ammonoidea', match_name: 'Dynamosaurus %' },
+    { base_id: 94110, match_name: 'Dynamosaurus %' },
+    { taxon_name: 'Dynamosaurus imperiosus', match_name: 'Dynamosaurus %' },
+  ])('provides typed recovery when taxon selectors conflict (%o)', async (input) => {
+    stubRows([]);
+    const result = await runToolContract(searchOccurrencesTool, input);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: {
+          reason: 'conflicting_taxon_filter',
+          recovery: { hint: expect.stringContaining('match_name for recorded-name patterns') },
+        },
+      },
+    });
+    expect(renderText(result.content)).toContain('match_name for recorded-name patterns');
+    expect(searchOccurrences).not.toHaveBeenCalled();
+  });
+
+  it('counts lithology alone as a filter, preserves PBDB warnings, and omits a blank match_name', async () => {
+    stubRows([], { recordsFound: 0, warnings: ['unknown lithology type'] });
+    const input = { lithology: 'carbonate,^bafflestone', match_name: ' ', limit: 1 };
+    const result = await runToolContract(searchOccurrencesTool, input);
+    expect(result.structuredContent).toMatchObject({
+      occurrences: [],
+      totalCount: 0,
+      notice: expect.stringContaining('lithology=carbonate,^bafflestone'),
+    });
+    expect(renderText(result.content)).toContain('unknown lithology type');
+    expect(renderText(result.content)).toContain('lithology=carbonate,^bafflestone');
+    expect(searchOccurrences).toHaveBeenCalledWith(
+      { lithology: 'carbonate,^bafflestone', limit: 1, offset: 0 },
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    {
+      rows: [tRex],
+      meta: { recordsFound: 80, warnings: ['a locality was unknown'] },
+      offset: 0,
+      guidance: 'Advance offset to 1',
+    },
+    { rows: [], meta: { recordsFound: 80 }, offset: 80, guidance: 'Offset 80 is past the end' },
+    {
+      rows: [],
+      meta: { recordsFound: 0 },
+      offset: 0,
+      guidance: 'No occurrences matched interval=Maastrichtian.',
+    },
+  ])(
+    'preserves the interval precedence notice with $guidance',
+    async ({ rows, meta, offset, guidance }) => {
+      stubRows(rows, meta);
+      const result = await runToolContract(searchOccurrencesTool, {
+        interval: 'Maastrichtian',
+        max_ma: 10,
+        min_ma: 5,
+        offset,
+        limit: 1,
+      });
+      expect(result.structuredContent).toMatchObject({
+        occurrences: rows,
+        totalCount: meta.recordsFound,
+      });
+      for (const surface of [
+        (result.structuredContent as { notice: string }).notice ?? '',
+        renderText(result.content),
+      ]) {
+        expect(surface).toContain('interval takes precedence over max_ma=10 and min_ma=5.');
+        expect(surface).toContain(guidance);
+        if (meta.warnings) expect(surface).toContain('a locality was unknown');
+      }
+    },
+  );
+
+  it.each([
+    {
+      paleo: { paleomodel: 'gplates', geoplate: 'not computable using this model' },
+      rendered: 'unknown (no reconstruction) [gplates] · plate not computable using this model',
+    },
+    { paleo: { paleolng: 0 }, rendered: 'longitude 0 (latitude unknown)' },
+    {
+      paleo: { paleolat: 3, paleomodel: 'gplates' },
+      rendered: 'latitude 3 (longitude unknown) [gplates]',
+    },
+  ])('renders each available paleo coordinate or model (%o)', async ({ paleo, rendered }) => {
+    const sparse = { occurrence_no: 17719, ...paleo };
+    stubRows([sparse]);
+    const result = await runToolContract(searchOccurrencesTool, {
+      collection_no: 1346,
+      offset: 1,
+      limit: 1,
+    });
+    expect(result.structuredContent).toMatchObject({ occurrences: [sparse] });
+    expect(renderText(result.content)).toContain(`**paleo coords:** ${rendered}`);
   });
 
   it('returns occurrences inline and conforms to the output schema', async () => {
@@ -308,7 +444,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
     let captured: OccurrenceFilter | undefined;
     searchOccurrences.mockImplementation((filter: OccurrenceFilter) => {
       captured = filter;
-      return { rows: [tRex], meta: {} };
+      return { rows: [tRex], meta: { recordsFound: 1 } };
     });
     const ctx = createMockContext({ errors: searchOccurrencesTool.errors });
     for (const raw of [
@@ -417,9 +553,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
     const err = await expectMcpError(() => searchOccurrencesTool.handler(input, ctx));
     expect(err.code).toBe(JsonRpcErrorCode.InvalidParams);
     expect(err.data?.reason).toBe('conflicting_taxon_filter');
-    expect(err.message).toBe(
-      'Got base_name "Tyrannosaurus" and base_id 38613 — PBDB accepts only one clade selector.',
-    );
+    expect(err.message).toBe('Received multiple taxon selectors: base_name, base_id.');
     expect(JSON.stringify(err.data)).toMatch(/Send base_id alone/);
     // Guarded locally — PBDB's own HTTP 400 is never reached.
     expect(searchOccurrences).not.toHaveBeenCalled();
@@ -440,7 +574,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
     let captured: OccurrenceFilter | undefined;
     searchOccurrences.mockImplementation((filter: OccurrenceFilter) => {
       captured = filter;
-      return { rows: [tRex], meta: {} };
+      return { rows: [tRex], meta: { recordsFound: 1 } };
     });
     const ctx = createMockContext({ errors: searchOccurrencesTool.errors });
     const input = searchOccurrencesTool.input.parse({ collection_no: 11917 });
@@ -453,7 +587,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
     let captured: OccurrenceFilter | undefined;
     searchOccurrences.mockImplementation((filter: OccurrenceFilter) => {
       captured = filter;
-      return { rows: [], meta: {} };
+      return { rows: [], meta: { recordsFound: 0 } };
     });
     const ctx = createMockContext({ errors: searchOccurrencesTool.errors });
     const input = searchOccurrencesTool.input.parse({
@@ -478,7 +612,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
       const seen: { filter?: OccurrenceFilter } = {};
       searchOccurrences.mockImplementation((filter: OccurrenceFilter) => {
         seen.filter = filter;
-        return { rows: [tRex], meta: {} };
+        return { rows: [tRex], meta: { recordsFound: 1 } };
       });
       return seen;
     }
@@ -495,7 +629,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
             data: {
               reason: 'missing_filter',
               recovery: {
-                hint: 'Provide at least one filter: base_name, base_id, taxon_name, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, environment, or collection_no.',
+                hint: 'Provide at least one filter: base_name, base_id, taxon_name, match_name, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, environment, or collection_no.',
               },
             },
           },
@@ -515,7 +649,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
       } as never);
 
       expect(result.isError).toBeFalsy();
-      expect(seen.filter).toEqual({ limit: 100, offset: 0, baseId: 38613 });
+      expect(seen.filter).toEqual({ limit: 25, offset: 0, baseId: 38613 });
     });
 
     it('sends no blank or whitespace filter to PBDB, environment and canvas_id included', async () => {
@@ -529,7 +663,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
       });
 
       expect(result.isError).toBeFalsy();
-      expect(seen.filter).toEqual({ limit: 100, offset: 0, baseName: 'Dinosauria' });
+      expect(seen.filter).toEqual({ limit: 25, offset: 0, baseName: 'Dinosauria' });
     });
   });
 
@@ -720,6 +854,44 @@ describe('paleobiology_search_occurrences (canvas enabled)', () => {
     // The staged 400 rows ARE every match upstream — claim no shortfall.
     expect(getEnrichment(ctx).totalCount).toBe(401);
     expect(String(getEnrichment(ctx).notice)).not.toMatch(/unstaged/);
+  });
+
+  it('stages the same recorded-name and lithology selectors and preserves interval guidance', async () => {
+    const second = { ...tRex, occurrence_no: 139293 };
+    searchOccurrences.mockResolvedValue({ rows: [tRex], meta: { recordsFound: 2 } });
+    searchOccurrenceSet.mockResolvedValue({ rows: [tRex, second], meta: { recordsFound: 2 } });
+    const instance = makeFakeInstance('canvasXyz02');
+    getCanvas.mockReturnValue({ acquire: vi.fn().mockResolvedValue(instance) });
+
+    const result = await runToolContract(searchOccurrencesTool, {
+      match_name: 'Tyrannosaurus %',
+      lithology: 'mudstone',
+      interval: 'Maastrichtian',
+      min_ma: 0,
+      limit: 1,
+    });
+    const filters = {
+      matchName: 'Tyrannosaurus %',
+      lithology: 'mudstone',
+      interval: 'Maastrichtian',
+      minMa: 0,
+      limit: 1,
+      offset: 0,
+    };
+    expect(searchOccurrences).toHaveBeenCalledWith(filters, expect.anything());
+    expect(searchOccurrenceSet).toHaveBeenCalledWith(filters, expect.anything());
+    expect(result.structuredContent).toMatchObject({
+      spilled: true,
+      row_count: 2,
+      occurrences: [{ occurrence_no: 139292 }],
+    });
+    for (const surface of [
+      (result.structuredContent as { notice: string }).notice,
+      renderText(result.content),
+    ]) {
+      expect(surface).toContain('interval takes precedence over min_ma=0.');
+      expect(surface).toContain('The table contains all 2 matching occurrences.');
+    }
   });
 
   it('names the next page on a spilled set that is only part of the match set (#6, #13, #14)', async () => {
@@ -972,7 +1144,7 @@ describe('paleobiology_search_occurrences (canvas enabled)', () => {
       const sentences = searchOccurrencesTool.description.split(/(?<=\.)\s+/);
       const naming = sentences.filter((s) => s.includes('paleobiology_dataframe_'));
       expect(naming).toEqual([
-        'When this deployment has DataCanvas enabled, a first page with additional matches stages up to 50,000 occurrences on a canvas: use paleobiology_dataframe_describe for columns, then paleobiology_dataframe_query for SQL over the staged set; the notice distinguishes complete from partial coverage.',
+        'When this deployment has DataCanvas enabled, a qualifying first page stages up to 50,000 occurrences on a canvas: use paleobiology_dataframe_describe for columns, then paleobiology_dataframe_query for SQL over the staged set.',
       ]);
     });
   });

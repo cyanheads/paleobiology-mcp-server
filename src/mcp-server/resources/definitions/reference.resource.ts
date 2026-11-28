@@ -14,14 +14,14 @@ export const referenceResource = resource('paleobiology://reference/{reference_n
   name: 'Bibliographic reference',
   title: 'paleobiology-mcp-server: bibliographic reference',
   description:
-    'Read one bibliographic reference by its integer reference_no (from a paleobiology_search_occurrences or paleobiology_search_collections row). Returns the formatted citation, authors, year, title, publication, volume, pages, and DOI, plus an attribution field carrying the CC BY 4.0 source credit.',
+    'Read one bibliographic reference by its integer reference_no from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections. Returns the formatted citation, authors, year, title, publication, volume, pages, and DOI, plus an attribution field carrying the CC BY 4.0 source credit.',
   mimeType: 'application/json',
   params: z.object({
     reference_no: z
       .string()
       .regex(/^[1-9]\d{0,14}$/, 'reference_no must be a positive integer.')
       .describe(
-        'PBDB reference id (a bare positive integer), from the reference_no field of an occurrence or collection row.',
+        'PBDB reference id (a bare positive integer), from the reference_no field of a taxon, occurrence or collection record.',
       ),
   }),
   errors: [
@@ -31,7 +31,7 @@ export const referenceResource = resource('paleobiology://reference/{reference_n
       severity: 'info',
       when: 'No PBDB reference has the given reference_no.',
       recovery:
-        'Take a reference_no from a paleobiology_search_occurrences or paleobiology_search_collections row, then retry.',
+        'Take a reference_no from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections, then retry.',
     },
   ],
   async handler(params, ctx) {

@@ -78,22 +78,32 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_search_occurrences: {
     base_name: {
       description:
-        'Clade-inclusive taxon filter — this taxon and all descendants, e.g. "Dinosauria". The usual choice. Supply this or base_id, never both.',
+        'Clade-inclusive taxon filter — this taxon and all descendants, e.g. "Dinosauria". Supply at most one of base_name, base_id, taxon_name, and match_name.',
       type: 'string',
     },
     taxon_name: {
       description:
-        'Exact taxon filter — only this taxon, not descendants. Use instead of base_name when you want a single taxon.',
+        'Taxonomic name filter including synonyms, without expanding to descendants. Accepts comma-separated names and wildcards; PBDB uses the most frequent name when a pattern matches several. Supply at most one of base_name, base_id, taxon_name, and match_name.',
+      type: 'string',
+    },
+    match_name: {
+      description:
+        'Match recorded names by spelling without expanding synonyms. PBDB matches every name satisfying the comma-separated patterns, which can include % and _ wildcards. Supply at most one of base_name, base_id, taxon_name, and match_name.',
+      type: 'string',
+    },
+    lithology: {
+      description:
+        'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
       type: 'string',
     },
     interval: {
       description:
-        'Named geologic interval bounding the age, e.g. "Cretaceous" or "Maastrichtian". Alternative to max_ma/min_ma.',
+        'Named geologic interval bounding the age, e.g. "Cretaceous" or "Maastrichtian". Takes precedence over max_ma and min_ma.',
       type: 'string',
     },
     canvas_id: {
       description:
-        'Canvas id from a prior call to restage onto the same workspace. Used only on a first page with matches beyond that page: replaces the prior occurrence table atomically with a bounded matching set, without appending. Later offsets and complete pages leave it untouched. Omit to start fresh.',
+        'Canvas id from a prior call to restage onto the same workspace. Used only when staging a first page: replaces the prior occurrence table atomically with a bounded matching set, without appending. Later offsets and complete pages leave the canvas untouched. Supply an explicit limit below the match count to stage sooner. Omit the id to start fresh.',
       type: 'string',
       pattern: '^[A-Za-z0-9_-]{10}$',
     },
@@ -112,7 +122,7 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
     },
     interval: {
       description:
-        'Named geologic interval bounding the age, e.g. "Maastrichtian". Alternative to max_ma/min_ma.',
+        'Named geologic interval bounding the age, e.g. "Maastrichtian". Takes precedence over max_ma and min_ma.',
       type: 'string',
     },
     formation: {
@@ -139,7 +149,12 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
     },
     interval: {
       description:
-        'Named geologic interval bounding the span, e.g. "Mesozoic". Alternative to max_ma/min_ma.',
+        'Named geologic interval bounding the span, e.g. "Mesozoic". Takes precedence over max_ma and min_ma.',
+      type: 'string',
+    },
+    lithology: {
+      description:
+        'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
       type: 'string',
     },
     count: {

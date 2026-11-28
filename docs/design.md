@@ -16,11 +16,11 @@ and when life existed across ~540 million years. Keyless, CC BY.
 
 | Tool | Summary | readOnlyHint | openWorldHint | Key inputs | Output shape |
 |---|---|---|---|---|---|
-| `paleobiology_search_occurrences` | Fossil occurrences by taxon, time, geography, formation, and environment. First-page spill stages a bounded matching set. | `true` | `true` | `base_name` \| `base_id` \| `taxon_name`, `collection_no`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `environment`, `limit` (default 100, capped inline), `offset`, `canvas_id` | `{ occurrences[], spilled, canvas_id?, table_name?, row_count }` + enrichment `totalCount`, `notice?` |
-| `paleobiology_get_taxon` | Matched taxon record, accepted identity and status, classification, range, and optional children. | `true` | `true` | `name` \| `taxon_no`, `show_children` (default false), `children_offset` | `{ taxon { taxon_no, name, rank, accepted_no?, accepted_name, accepted_rank?, status?, … }, classification, parent?, children[], children_offset?, children_truncated?, range, occurrence_count }` |
-| `paleobiology_get_diversity` | Selected-set diversity and first/last appearances, with edge-bin and extant-policy notices. | `true` | `true` | `base_name` \| `base_id`, `count` (genera/species/families), `resolution` (period/epoch/age), `interval` \| (`max_ma`, `min_ma`), `country`, `state`, `county`, `formation`, `environment`, longitude/latitude bounds, `recent` (default false), `timerule` (`major`, `contain`, `overlap`) | `{ bins[], summary? }` plus time-rule and selection notices |
+| `paleobiology_search_occurrences` | Fossil occurrences by taxon, time, geography, formation, and environment. First-page spill stages a bounded matching set. | `true` | `true` | `base_name` \| `base_id` \| `taxon_name` \| `match_name`, `collection_no`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `limit` (default 25, capped inline), `offset`, `canvas_id` | `{ occurrences[], spilled, canvas_id?, table_name?, row_count }` + enrichment `totalCount`, `notice?` |
+| `paleobiology_get_taxon` | Matched taxon record, accepted identity and status, classification, range, and optional children. | `true` | `true` | `name` \| `taxon_no`, `show_children` (default false), `children_offset` | `{ taxon_no, name, rank, reference_no?, accepted_no, accepted_name, accepted_rank, status?, classification, parent_no?, first_appearance, last_appearance, occurrence_count?, children?, children_offset?, children_truncated? }` |
+| `paleobiology_get_diversity` | Selected-set diversity and first/last appearances, with edge-bin and extant-policy notices. | `true` | `true` | `base_name` \| `base_id`, `count` (genera/species/families), `resolution` (period/epoch/age), `interval` \| (`max_ma`, `min_ma`), `country`, `state`, `county`, `formation`, `lithology`, `environment`, longitude/latitude bounds, `recent` (default false), `timerule` (`major`, `contain`, `overlap`) | `{ bins[], summary? }` plus time-rule and selection notices |
 | `paleobiology_list_intervals` | The geologic time scale: eons→ages with absolute-age boundaries (Ma) and nesting. Reference lookup that grounds every temporal filter; translates "Late Cretaceous" ↔ "100.5–66.0 Ma". Browsing and every international-scale name come from the bundled PBDB international snapshot with no upstream call; a name outside it (`Late Maastrichtian`, `Lancian`) costs one PBDB lookup across the other scales. | `true` | `true` | `name` (substring match against the snapshot, exact match upstream), `min_ma` (≥0), `max_ma` (≥0), `level` (enum: `"eon"` \| `"era"` \| `"period"` \| `"epoch"` \| `"age"`) | `{ intervals[{ …, scale? }], source, snapshot_version }` |
-| `paleobiology_search_collections` | Fossil localities with strata, lithology, environment, and occurrence count; paginated inline. | `true` | `true` | `collection_no` (1–1,000 IDs), `base_name` \| `base_id`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `limit` (default 100, capped inline), `offset` | `{ collections[{ collection_no, … }] }` + enrichment `totalCount?`, `truncated?`, `shown?`, `cap?`, `notice?` |
+| `paleobiology_search_collections` | Fossil localities with strata, lithology, environment, and occurrence count; paginated inline. | `true` | `true` | `collection_no` (up to 10,000 IDs, first 1,000 distinct attempted), `base_name` \| `base_id`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `limit` (default 25, capped inline), `offset` | `{ collections[{ collection_no, … }], remaining_collection_nos? }` + enrichment `totalCount`, `truncated?`, `shown?`, `cap?`, `notice?` |
 | `paleobiology_get_references` | Resolve the first 500 distinct reference IDs in one request; unattempted IDs return separately from misses. | `true` | `true` | `reference_nos` (nonempty positive-integer list; repeats resolved once) | `{ references[{ reference_no, citation, title?, year?, authors?, editors?, publication?, volume?, issue?, first_page?, last_page?, publisher?, language?, doi?, publication_type? }], not_found[], remaining_reference_nos? }` |
 | `paleobiology_dataframe_query` | Run a read-only SQL `SELECT` over occurrence result sets staged on a DataCanvas by `paleobiology_search_occurrences` (count by interval, group by formation/country, roll up by family, map by region). | `true` | `false` | `canvas_id`, `sql` (SELECT only) | `{ rows[], row_count, truncated? }` |
 | `paleobiology_dataframe_describe` | List the tables and columns staged on a canvas — discover names before writing SQL for `paleobiology_dataframe_query`. | `true` | `false` | `canvas_id` | `{ tables[{ name, kind, row_count, columns[] }] }` |
@@ -56,7 +56,7 @@ Resources are supplementary (many clients are tool-only). All three are read-onl
 useful-as-injectable-context lookups whose data is fully reachable through the tool surface.
 `occurrence_no` and `taxon_no` are bare integers obtained from
 `paleobiology_search_occurrences` / `paleobiology_get_taxon` output respectively;
-`reference_no` comes from occurrence and collection rows.
+`reference_no` comes from occurrence, collection, or matched taxon records.
 
 ### Prompts
 
@@ -110,8 +110,8 @@ those records to readable fields before normalization. Raw codes never reach the
 - Look up geologic intervals and their absolute-age (Ma) boundaries and nesting, both
   name→Ma and Ma→names.
 - Find fossil collections (localities) by area + interval with their strata, lithology,
-  environment, and co-occurring taxa.
-- Resolve the `reference_no` on occurrence and collection rows to bibliographic citations,
+  environment, and the occurrence-record count for the locality or selected clade.
+- Resolve the `reference_no` on occurrence, collection, and matched taxon records to bibliographic citations,
   many ids per call.
 - Surface **both** coordinate systems on every occurrence — modern lat/lng and
   paleo-coordinates (where the landmass sat at the time) — distinctly labeled.
@@ -142,7 +142,7 @@ those records to readable fields before normalization. Raw codes never reach the
   `ctx.enrich.total(...)`) states the real remainder. Cost: an upstream COUNT pass per call.
   PBDB's companion `records_returned` is not usable — it goes negative once `offset` runs past
   the end — so count the parsed rows instead.
-- **Zod constraints:** IDs are positive integers; Ma values are nonnegative; `limit` accepts positive integers and defaults to 100; longitude spans −180…180 and latitude −90…90. Environment, count, resolution, and interval level use explicit enums. Country syntax is validated before upstream requests. Format constraints live in schemas, not only in descriptions.
+- **Zod constraints:** IDs are positive integers; Ma values are nonnegative; `limit` accepts positive integers and defaults to 25; longitude spans −180…180 and latitude −90…90. Environment, count, resolution, and interval level use explicit enums. Country syntax is validated before upstream requests. Format constraints live in schemas, not only in descriptions.
 
 **Out of scope (v1)**
 
@@ -169,7 +169,7 @@ surface **bare integers** to the agent and document which tool emits each.
 >   collection ref) or `paleobiology_search_collections` output.
 > - `canvas_id` ← `paleobiology_search_occurrences` when a result spills (the only tool that
 >   stages a canvas).
-> - `reference_no` ← occurrence and collection rows; `paleobiology_get_references` and the
+> - `reference_no` ← occurrence, collection, or matched taxon records; `paleobiology_get_references` and the
 >   `paleobiology://reference/{reference_no}` resource resolve it to a citation.
 
 ```ts
@@ -207,6 +207,7 @@ interface Taxon {
   accepted_name: string;
   accepted_rank?: TaxonRank;
   status?: string;                // PBDB taxonomic status, verbatim
+  reference_no?: number;          // publication used to enter the matched name
   rank: TaxonRank;
   parent_no?: number;             // immediate parent taxon
   classification: {               // higher classification (from the `class` block)
@@ -226,7 +227,7 @@ interface DiversityBin {
   interval: string;               // bin name (e.g. "Cretaceous")
   max_ma: number; min_ma: number; // bin boundaries
   sampled_in_bin: number;         // dsb — taxa with occurrences inside this bin
-  implied: number;                // dib — taxa implied present in the bin but without an occurrence in it
+  implied: number;                // dib — experimental estimate of additional taxa from imprecise identifications
   originations: number;           // X_Ft + X_FL — taxa first appearing in this bin (new FADs + bin-only singletons)
   extinctions: number;            // X_bL + X_FL — taxa last appearing in this bin (LADs + bin-only singletons)
   range_through: number;          // X_bt — taxa whose range crosses both bin boundaries (present before and after)
@@ -252,10 +253,13 @@ interface Collection {
   paleolng?: number; paleolat?: number; paleomodel?: string;
   early_interval: string; late_interval?: string; max_ma: number; min_ma: number;
   formation?: string;             // strata block
-  lithology?: string;             // lith block
+  lithology?: string;
+  secondary_lithology?: string;
+  lithology_description?: string; // plain text preserving paragraphs
   environment?: string;           // env block — depositional environment
   cc?: string; state?: string; county?: string;
-  n_occs: number;                 // co-occurring fossils at this locality
+  n_occs?: number;                // occurrence records in this scope
+  n_occs_scope?: 'collection' | 'taxon_filter';
   reference_no: number;
 }
 
@@ -398,7 +402,7 @@ and is inlined (see Design Decisions: earns-its-keep gate).
 
 | # | Tool | Why |
 |---|---|---|
-| 1 | `paleobiology_search_collections` (`formation: "Hell Creek"`, or a bbox + `interval: "Maastrichtian"`) | Localities with strata, lithology, depositional environment, and `n_occs` co-occurring fossils. |
+| 1 | `paleobiology_search_collections` (`formation: "Hell Creek"`, or a bbox + `interval: "Maastrichtian"`) | Localities with strata, lithology, depositional environment, and `n_occs` occurrence records with their count scope. |
 | 2 | `paleobiology_search_occurrences` (filtered to a `collection_no` from step 1, or the same bbox+interval) | The actual fauna found together at that locality. |
 
 The hop: a `collection_no` from tool 1's rows scopes tool 2 (each occurrence also carries its
@@ -479,7 +483,7 @@ combining their records; shared name text does not establish a shared taxonomic 
   Canvas presence gates the whole set: with DataCanvas off no tool emits a usable `canvas_id`,
   so listing the trio would only offer calls that always fail.
 - **`base_name` (clade-inclusive) is the default taxon filter** for occurrence/diversity/
-  collection search, with `taxon_name` (exact) as the narrower option — PBDB's `base_name`
+  collection search. Occurrence search also supports `taxon_name` for a taxon including synonyms and `match_name` for recorded spellings. PBDB's `base_name`
   pulls a taxon and all its descendants, which is what "dinosaur diversity" or "Panthera
   occurrences" almost always means.
 - **`base_id` is the same clade filter keyed by id** (PBDB `base_id=txn:<n>`), on all three
@@ -517,12 +521,12 @@ combining their records; shared name text does not establish a shared taxonomic 
 ## Output Design Notes
 
 - **Caller-controlled inline pages.** Occurrence and collection searches return every served
-  row on both surfaces. The requested `limit` defaults to 100. The served page is bounded by 10,000 and
+  row on both surfaces. The requested `limit` defaults to 25. The served page is bounded by 10,000 and
   `PBDB_MAX_OCCURRENCES`; no byte budget cuts the page again. Dataframe queries likewise
   return every framework-provided row, preserving its row-cap disclosure and SQL
   `ORDER BY … LIMIT/OFFSET` continuation.
 - **Bounded whole-set staging on the first page.** With DataCanvas enabled, an occurrence
-  page at offset zero with further matches triggers one acquisition using the same filters,
+  page at offset zero stages when the total exceeds the effective explicit page size. Without an explicit limit, the staging threshold is the lower of 100 and the deployment page cap. This lets a caller page a small result without allocating or replacing a canvas. Staging uses the same filters,
   numeric `limit=50000`, and `offset=0`, independently of the inline page cap. The inline
   page stays unchanged. Staged versus total coverage and upstream warnings come from that
   acquisition's own response; a table is complete only when all matches are staged. Later
@@ -544,6 +548,8 @@ combining their records; shared name text does not establish a shared taxonomic 
   server-wide cap — is the binding constraint and there is headroom below
   10,000. A configured page cap is disclosed. Both reach `structuredContent` and `content[]`, so neither client
   surface treats a slice as complete.
+- **Response validation.** A successful PBDB response must contain a records array. Occurrence and collection list responses must include a nonnegative safe-integer `records_found`. A malformed success is retried as an upstream failure. It cannot establish an empty match set or a missing citation.
+- **Interval precedence.** Occurrence, collection and diversity searches preserve the named interval result when numeric bounds accompany it. Their notices identify each supplied bound that PBDB ignored.
 - **An empty page past the end is a paging fault, not a filter fault.** Both list searches
   detect `offset >= records_found` on a zero-row page and say so (`Offset N is past the end of
   the TOTAL matching …`) instead of advising the agent to widen filters that did match.
@@ -576,9 +582,10 @@ combining their records; shared name text does not establish a shared taxonomic 
   absent (not zero/empty-string defaults) and `format()` omits them rather than inventing — a
   missing paleo-coordinate is "unknown", not "0,0". Required-vs-optional in the output schema
   is set against this real sparsity (every geology/paleo field is optional).
-- **Provenance.** Each occurrence/collection row carries its `reference_no`; the response
+- **Provenance.** Where recorded, `reference_no` identifies the occurrence or collection publication, or the matched taxon's name-entry publication; the response
   enrichment carries the CC-BY attribution string. The agent can cite the source, and
   `paleobiology_get_references` resolves `reference_no` to the full citation.
+- **Locality ID batches.** Deduplicate up to 10,000 input IDs in first-seen order. Page PBDB's locality rows for the first 1,000 distinct IDs before submitting `remaining_collection_nos` with the same filters at offset 0. Known IDs excluded by another filter and unattempted IDs are distinct from explicitly reported unknowns.
 - **References resolve in batches, misses are results.** `refs/list` answers many IDs in one
   request. The tool resolves the first 500 distinct IDs and hands back unattempted IDs in
   `remaining_reference_nos`, preserving first-occurrence input order. `refs/list` silently omits unknown ids and returns hits in

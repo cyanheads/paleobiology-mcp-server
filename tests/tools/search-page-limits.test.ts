@@ -154,6 +154,45 @@ describe.each(tools)('$tool.name inline page limits', ({ tool, output, id, noun 
   });
 });
 
+it('pages both searches at 25 rows by default and honors larger explicit pages', async () => {
+  vi.resetModules();
+  vi.stubEnv('PBDB_MAX_OCCURRENCES', '1000');
+  const fetchPage = vi.fn(async (url: URL) => {
+    const id = url.pathname.includes('occs/list') ? 'occurrence_no' : 'collection_no';
+    const limit = Number(url.searchParams.get('limit'));
+    const records = Array.from({ length: 90 }, (_, index) => ({ [id]: index + 1 }));
+    return Response.json({ records_found: 90, records: records.slice(0, limit) });
+  });
+  vi.stubGlobal('fetch', fetchPage);
+  try {
+    const { searchCollectionsTool } = await import(
+      '@/mcp-server/tools/definitions/search-collections.tool.js'
+    );
+    const { searchOccurrencesTool } = await import(
+      '@/mcp-server/tools/definitions/search-occurrences.tool.js'
+    );
+    const { initPbdbService } = await import('@/services/pbdb/pbdb-service.js');
+    initPbdbService(parseConfig());
+    for (const [tool, output] of [
+      [searchCollectionsTool, 'collections'],
+      [searchOccurrencesTool, 'occurrences'],
+    ] as const) {
+      const explicit = await runToolContract(tool, { base_name: 'Dinosauria', limit: 60 });
+      expect(explicit.structuredContent).toHaveProperty([output, 'length'], 60);
+      expect(rendered(explicit)).toContain('Advance offset to 60');
+      const initial = await runToolContract(tool, { base_name: 'Dinosauria' });
+      expect(initial.structuredContent).toHaveProperty([output, 'length'], 25);
+      expect(initial.structuredContent).toMatchObject({
+        notice: expect.stringContaining('Advance offset to 25'),
+      });
+      expect(rendered(initial)).toContain('Advance offset to 25');
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});
+
 it('logs and counts each actual clamp once', () => {
   addClamp.mockClear();
   const log = createMockLogger();

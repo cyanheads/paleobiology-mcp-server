@@ -119,16 +119,15 @@ describe('collection drilldown', () => {
     ]);
   });
 
-  it.each([[], [0], [1.5], Array.from({ length: 1_001 }, (_, i) => i + 1)].map((ids) => ({ ids })))(
-    'rejects invalid collection identifiers before calling PBDB %#',
-    async ({ ids }) => {
-      const result = await runToolContract(searchCollectionsTool, { collection_no: ids });
-      expect(result.structuredContent).toMatchObject({
-        error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
-      });
-      expect(fetchWithTimeout).not.toHaveBeenCalled();
-    },
-  );
+  it.each(
+    [[], [0], [1.5], Array.from({ length: 10_001 }, (_, i) => i + 1)].map((ids) => ({ ids })),
+  )('rejects invalid collection identifiers before calling PBDB %#', async ({ ids }) => {
+    const result = await runToolContract(searchCollectionsTool, { collection_no: ids });
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.InvalidParams, data: { reason: 'invalid_arguments' } },
+    });
+    expect(fetchWithTimeout).not.toHaveBeenCalled();
+  });
 
   it('accepts 1,000 IDs and echoes an unknown selector with its upstream warning', async () => {
     const ids = Array.from({ length: 1_000 }, (_, i) => i + 1);

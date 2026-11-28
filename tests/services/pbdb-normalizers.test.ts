@@ -294,8 +294,36 @@ describe('normalizeCollection', () => {
     };
     const c = normalizeCollection(raw);
     expect(c).not.toHaveProperty('lithology');
+    expect(c).not.toHaveProperty('secondary_lithology');
     expect(c).not.toHaveProperty('environment');
     expect(c).not.toHaveProperty('formation');
+  });
+
+  it('preserves the second lithology independently and unquotes only a wrapping pair', () => {
+    expect(
+      normalizeCollection({
+        collection_no: '4064',
+        lithology1: 'lime mudstone',
+        lithology2: '"limestone"',
+      }),
+    ).toMatchObject({ lithology: 'lime mudstone', secondary_lithology: 'limestone' });
+    expect(
+      normalizeCollection({
+        collection_no: '200',
+        lithology2: '"sandstone" or claystone',
+      }),
+    ).toEqual({ collection_no: 200, secondary_lithology: '"sandstone" or claystone' });
+  });
+
+  it('decodes description HTML once and retains paragraph and line boundaries', () => {
+    const row = normalizeCollection({
+      collection_no: '4064',
+      lithdescript:
+        '"Marly limestone.<P>Tracks of <i>Skolithos</i>.<br />A &lt; B.<p>&amp;lt;i&amp;gt;</p>"',
+    });
+    expect(row.lithology_description).toBe(
+      'Marly limestone.\n\nTracks of Skolithos.\nA < B.\n\n&lt;i&gt;',
+    );
   });
 });
 

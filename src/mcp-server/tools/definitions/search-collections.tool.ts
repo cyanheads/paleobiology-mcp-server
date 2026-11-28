@@ -1,21 +1,31 @@
 /**
  * @fileoverview paleobiology_search_collections — fossil localities by area + interval.
  * Returns localities with their strata, lithology, depositional environment, and
- * co-occurring-taxa count — a find-then-drill-in index. Paged inline (limit/offset),
+ * scoped occurrence-record count — a find-then-drill-in index. Paged inline (limit/offset),
  * truncation disclosed. No canvas spill.
  * @module mcp-server/tools/definitions/search-collections.tool
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
 import { oneLine } from '@/mcp-server/tools/one-line.js';
 import { ENVIRONMENTS, resolveSearchLimit, searchLimitSchema } from '@/mcp-server/tools/paging.js';
-import { emitNotice, ignoredFilterNotice, joinNotices } from '@/mcp-server/tools/pbdb-notices.js';
+import {
+  emitNotice,
+  ignoredFilterNotice,
+  intervalPrecedenceNotice,
+  joinNotices,
+} from '@/mcp-server/tools/pbdb-notices.js';
 import { getPbdbService } from '@/services/pbdb/pbdb-service.js';
 import type { CollectionFilter } from '@/services/pbdb/types.js';
 import { PBDB_ATTRIBUTION } from '@/services/pbdb/types.js';
+
+const COLLECTION_IDS_PER_BATCH = 1_000;
+const COLLECTION_ID_INPUT_MAX = 10_000;
+const UNKNOWN_ID_NOTICE_MAX = 20;
 
 const CollectionSchema = z
   .object({
@@ -51,10 +61,11 @@ const CollectionSchema = z
     geological_group: z.string().optional().describe('Geologic group, when recorded.'),
     member: z.string().optional().describe('Geologic member, when recorded.'),
     lithology: z.string().optional().describe('Primary lithology (rock type), when recorded.'),
+    secondary_lithology: z.string().optional().describe('Second lithology, when recorded by PBDB.'),
     lithology_description: z
       .string()
       .optional()
-      .describe('Free-text lithology description, when recorded.'),
+      .describe('Plain-text lithology description with paragraph and line breaks, when recorded.'),
     environment: z
       .string()
       .optional()
@@ -67,7 +78,13 @@ const CollectionSchema = z
     n_occs: z
       .number()
       .optional()
-      .describe('Number of fossil occurrences (co-occurring taxa) recorded at this locality.'),
+      .describe('Number of fossil occurrence records at this locality within n_occs_scope.'),
+    n_occs_scope: z
+      .enum(['collection', 'taxon_filter'])
+      .optional()
+      .describe(
+        'Scope of n_occs: collection counts all occurrence records; taxon_filter counts records matching base_name or base_id, including descendants and synonyms.',
+      ),
     reference_no: z
       .number()
       .int()
@@ -81,7 +98,7 @@ const CollectionSchema = z
 export const searchCollectionsTool = tool('paleobiology_search_collections', {
   title: 'paleobiology-mcp-server: search fossil collections',
   description:
-    'Find fossil collections (localities) by collection IDs, taxon, geologic time, place, formation, lithology, or environment. Each locality returns modern and reconstructed coordinates when recorded, age, strata, lithology, depositional environment, and the count of co-occurring fossils. Results page inline via limit/offset. Pass a single collection_no from a locality row to paleobiology_search_occurrences to see the recorded fauna.',
+    'Find fossil collections (localities) by collection IDs, taxon, geologic time, place, formation, lithology, or environment. Each locality returns modern and reconstructed coordinates when recorded, age, strata, lithology, depositional environment, and a scoped occurrence-record count. Results page inline via limit/offset within the attempted batch. If remaining_collection_nos is present, finish the current pages, then pass those IDs as collection_no with the same filters and offset 0. Pass a single collection_no from a locality row to paleobiology_search_occurrences to see the recorded fauna.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     base_name: blankAsUnset(z.string().optional()).describe(
@@ -98,27 +115,27 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
     collection_no: z
       .array(z.number().int().positive())
       .min(1)
-      .max(1_000)
+      .max(COLLECTION_ID_INPUT_MAX)
       .optional()
       .describe(
-        'Filter to 1–1,000 PBDB collection IDs, such as collection_no values from paleobiology_search_occurrences. Other filters further narrow this list.',
+        'Filter to 1–10,000 PBDB collection IDs, such as collection_no values from paleobiology_search_occurrences. The first 1,000 distinct IDs are attempted in input order, with other filters narrowing the results. Page that batch before submitting remaining_collection_nos.',
       ),
     interval: blankAsUnset(z.string().optional()).describe(
-      'Named geologic interval bounding the age, e.g. "Maastrichtian". Alternative to max_ma/min_ma.',
+      'Named geologic interval bounding the age, e.g. "Maastrichtian". Takes precedence over max_ma and min_ma.',
     ),
     max_ma: z
       .number()
       .nonnegative()
       .optional()
       .describe(
-        'Older age bound in millions of years ago. When paired with min_ma it must be strictly greater — max_ma is the deeper-time end of the window.',
+        'Older age bound in millions of years ago. Ignored when interval is supplied. When paired with min_ma it must be strictly greater — max_ma is the deeper-time end of the window.',
       ),
     min_ma: z
       .number()
       .nonnegative()
       .optional()
       .describe(
-        'Younger age bound in millions of years ago. When paired with max_ma it must be strictly smaller — min_ma is the nearer-to-present end of the window.',
+        'Younger age bound in millions of years ago. Ignored when interval is supplied. When paired with max_ma it must be strictly smaller — min_ma is the nearer-to-present end of the window.',
       ),
     lngmin: z
       .number()
@@ -180,12 +197,20 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
   }),
   output: z.object({
     collections: z.array(CollectionSchema).describe('Matching localities for this page.'),
+    remaining_collection_nos: z
+      .array(z.number().int().positive())
+      .optional()
+      .describe(
+        'Unattempted distinct collection IDs in input order, identical across pages for the same batch. After its final page, use these as collection_no with the same filters and offset 0.',
+      ),
   }),
   enrichment: {
     totalCount: z
       .number()
       .optional()
-      .describe('Total localities matching the filters upstream, across all pages.'),
+      .describe(
+        'Total localities matching the filters upstream across all pages of the attempted batch.',
+      ),
     truncated: z
       .boolean()
       .optional()
@@ -284,7 +309,11 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
     };
     if (input.base_name) filter.baseName = input.base_name;
     if (input.base_id != null) filter.baseId = input.base_id;
-    if (input.collection_no) filter.collectionNos = input.collection_no;
+    const distinctCollectionNos = input.collection_no ? [...new Set(input.collection_no)] : [];
+    const remainingCollectionNos = distinctCollectionNos.slice(COLLECTION_IDS_PER_BATCH);
+    if (input.collection_no) {
+      filter.collectionNos = distinctCollectionNos.slice(0, COLLECTION_IDS_PER_BATCH);
+    }
     if (input.interval) filter.interval = input.interval;
     if (input.max_ma != null) filter.maxMa = input.max_ma;
     if (input.min_ma != null) filter.minMa = input.min_ma;
@@ -299,68 +328,97 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
     if (input.lithology) filter.lithology = input.lithology;
     if (input.environment) filter.environment = input.environment;
 
-    const result = await getPbdbService().searchCollections(filter, ctx);
+    const { collections, shown, total, offset, truncated, cap, warnings } =
+      await getPbdbService().searchCollections(filter, ctx);
     ctx.enrich({ attribution: PBDB_ATTRIBUTION });
     ctx.log.info('Collection search', {
-      shown: result.shown,
-      total: result.total,
-      truncated: result.truncated,
-      warnings: result.warnings?.length ?? 0,
+      shown,
+      total,
+      truncated,
+      warnings: warnings?.length ?? 0,
     });
-
-    const total = result.total ?? result.shown;
     ctx.enrich.total(total);
 
     // PBDB drops a filter value it does not recognize and answers 200 with the
     // rest of the query applied — for `lithology` that is the FULL unfiltered set.
     // Disclose it or the agent reads an unfiltered result as a match.
-    const ignored = ignoredFilterNotice(result.warnings);
-    const { collections, shown } = result;
-
+    const unknownIds = collectionWarnings(warnings, filter.collectionNos);
+    const ignored = ignoredFilterNotice(unknownIds.warnings);
+    const precedence = intervalPrecedenceNotice(input);
+    const continuation =
+      remainingCollectionNos.length > 0
+        ? 'After paging this batch, pass remaining_collection_nos as collection_no with the same filters and offset 0.'
+        : undefined;
     if (shown === 0) {
       // An empty page past the end of a non-empty match set is a paging mistake,
       // not a too-narrow filter — saying "widen the filters" would send the agent
       // to fix something that was never wrong.
-      const pagedPastEnd = total > 0 && result.offset >= total;
+      const pagedPastEnd = total > 0 && offset >= total;
       emitNotice(
         ctx,
         ignored,
+        precedence,
         pagedPastEnd
-          ? `Offset ${result.offset} is past the end of the ${total} matching localities. ` +
+          ? `Offset ${offset} is past the end of the ${total} matching localities. ` +
               `Lower offset to below ${total} — the filters themselves matched.`
           : `No localities matched the filters. Applied: ${Object.entries(input)
-              .filter(([key, value]) => !['limit', 'offset'].includes(key) && value !== undefined)
-              .map(([key, value]) => `${key}=${value}`)
+              .filter(
+                ([key, value]) =>
+                  !['limit', 'offset'].includes(key) &&
+                  !(precedence && (key === 'max_ma' || key === 'min_ma')) &&
+                  value !== undefined,
+              )
+              .map(([key, value]) => {
+                if (key !== 'collection_no') return `${key}=${value}`;
+                return unknownIds.count > UNKNOWN_ID_NOTICE_MAX
+                  ? `collection_no (${filter.collectionNos?.length} attempted IDs)`
+                  : `collection_no=${filter.collectionNos}`;
+              })
               .join(', ')}. Widen or relax these filters.`,
         pageLimit.notice,
+        continuation,
       );
-    } else if (result.truncated) {
+    } else if (truncated) {
       // Page numbers come off the same offset the service derived `truncated` from;
       // the next offset counts every row delivered in this page.
-      const first = result.offset + 1;
-      const last = result.offset + shown;
+      const first = offset + 1;
+      const last = offset + shown;
       ctx.enrich.truncated({
         shown,
-        cap: result.cap,
+        cap,
         guidance: joinNotices(
           ignored,
+          precedence,
           `Showing localities ${first}–${last} of ${total}.`,
           `Advance offset to ${last} for the next page.`,
           pageLimit.notice,
+          continuation,
         ),
       });
     } else {
-      emitNotice(ctx, ignored, pageLimit.notice);
+      emitNotice(ctx, ignored, precedence, pageLimit.notice, continuation);
     }
 
-    return { collections };
+    const scope = filter.baseName != null || filter.baseId != null ? 'taxon_filter' : 'collection';
+    return {
+      collections: collections.map<z.infer<typeof CollectionSchema>>((row) =>
+        row.n_occs == null ? row : { ...row, n_occs_scope: scope },
+      ),
+      ...(remainingCollectionNos.length > 0 && {
+        remaining_collection_nos: remainingCollectionNos,
+      }),
+    };
   },
 
   format: (result) => {
     // An empty page renders as a neutral count: whether the offset ran past the
     // end or nothing matched is the notice's call, never this header's.
     const header = `**${result.collections.length} locality(ies)**`;
-    const text = [header, ...result.collections.map(renderCollection)].join(BLOCK_SEPARATOR);
+    const blocks = [header, ...result.collections.map(renderCollection)];
+    if (result.remaining_collection_nos) {
+      blocks.push(`**remaining_collection_nos:** ${result.remaining_collection_nos.join(', ')}`);
+    }
+    const text = blocks.join(BLOCK_SEPARATOR);
     return [{ type: 'text', text: text.trim() }];
   },
 });
@@ -371,9 +429,14 @@ const BLOCK_SEPARATOR = '\n\n';
 /** One locality as its `format()` markdown block. */
 function renderCollection(c: z.infer<typeof CollectionSchema>): string {
   const lines = [`### ${oneLine(c.collection_name ?? `collection #${c.collection_no}`)}`];
-  lines.push(
-    `**collection_no:** ${c.collection_no}${c.n_occs != null ? ` | **occurrences:** ${c.n_occs}` : ''}`,
-  );
+  const occurrencesLabel =
+    c.n_occs_scope === 'taxon_filter'
+      ? 'occurrences matching taxon filter'
+      : 'occurrences in locality';
+  const identifiers = [`**collection_no:** ${c.collection_no}`];
+  if (c.n_occs != null) identifiers.push(`**${occurrencesLabel}:** ${c.n_occs}`);
+  if (c.n_occs_scope) identifiers.push(`**n_occs_scope:** ${c.n_occs_scope}`);
+  lines.push(identifiers.join(' | '));
   const interval = oneLine(
     c.late_interval ? `${c.early_interval} – ${c.late_interval}` : (c.early_interval ?? ''),
   );
@@ -387,10 +450,10 @@ function renderCollection(c: z.infer<typeof CollectionSchema>): string {
     .filter(Boolean)
     .join(', ');
   if (strata) lines.push(`**strata:** ${strata}`);
-  if (c.lithology)
-    lines.push(
-      `**lithology:** ${oneLine(c.lithology)}${c.lithology_description ? ` — ${oneLine(c.lithology_description)}` : ''}`,
-    );
+  if (c.lithology) lines.push(`**lithology:** ${oneLine(c.lithology)}`);
+  if (c.secondary_lithology) {
+    lines.push(`**secondary lithology:** ${escapeMarkdownInline(oneLine(c.secondary_lithology))}`);
+  }
   if (c.environment) lines.push(`**environment:** ${oneLine(c.environment)}`);
   lines.push(
     `**modern coords:** ${c.lng != null && c.lat != null ? `${c.lat}, ${c.lng}` : 'unknown'}`,
@@ -410,7 +473,42 @@ function renderCollection(c: z.infer<typeof CollectionSchema>): string {
     .join(', ');
   if (place) lines.push(`**locality:** ${place}`);
   if (c.reference_no != null) lines.push(`**reference_no:** ${c.reference_no}`);
+  if (c.lithology_description) {
+    const quote = c.lithology_description
+      .replace(/\r\n?/g, '\n')
+      .split('\n\n')
+      .map((paragraph) =>
+        escapeMarkdownInline(paragraph)
+          .split('\n')
+          .map((line) => `> ${line}`)
+          .join('\n'),
+      )
+      .join('\n>\n');
+    lines.push('', '**lithology description:**', '', quote);
+  }
   return lines.join('\n');
+}
+
+/** Summarize explicit PBDB unknown-ID warnings in request order without treating filtered rows as unknown. */
+function collectionWarnings(
+  upstream: string[] | undefined,
+  attempted: number[] | undefined,
+): { warnings: string[] | undefined; count: number } {
+  if (!upstream || !attempted) return { warnings: upstream, count: 0 };
+  const unknown = new Set<number>();
+  const warnings: string[] = [];
+  for (const warning of upstream) {
+    const id = /^Unknown collection '(\d+)'\.?$/.exec(warning)?.[1];
+    if (id == null) warnings.push(warning);
+    else unknown.add(Number(id));
+  }
+  const unknownIds = attempted.filter((id) => unknown.has(id));
+  if (unknownIds.length > 0) {
+    warnings.unshift(
+      `Unknown collection IDs (${unknownIds.length} total): ${unknownIds.slice(0, UNKNOWN_ID_NOTICE_MAX).join(', ')}`,
+    );
+  }
+  return { warnings, count: unknownIds.length };
 }
 
 /** True when the call carries at least one real search selector (not just pagination). */

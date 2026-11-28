@@ -148,7 +148,7 @@ describe('dataframe tool registration', { timeout: 20_000 }, () => {
     ).toStrictEqual(expected);
     for (const name of ['paleobiology_search_occurrences', 'paleobiology_search_collections']) {
       const limit = result.tools?.find((tool) => tool.name === name)?.inputSchema.properties.limit;
-      expect(limit).toMatchObject({ type: 'integer', minimum: 1, default: 100 });
+      expect(limit).toMatchObject({ type: 'integer', minimum: 1, default: 25 });
       if ('PBDB_CLAMP_LIMITS' in env) {
         expect(limit?.maximum).toBe(10000);
       } else {

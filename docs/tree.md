@@ -1,6 +1,6 @@
 # paleobiology-mcp-server - Directory Structure
 
-Generated on: 2026-11-21 18:06:21
+Generated on: 2026-11-28 08:23:34
 
 ```text
 paleobiology-mcp-server/
@@ -196,7 +196,8 @@ paleobiology-mcp-server/
 │   ├── prompts/
 │   ├── resources/
 │   │   ├── occurrence.resource.test.ts
-│   │   └── reference.resource.test.ts
+│   │   ├── reference.resource.test.ts
+│   │   └── taxon.resource.test.ts
 │   ├── scripts/
 │   │   └── packaging.test.ts
 │   ├── services/

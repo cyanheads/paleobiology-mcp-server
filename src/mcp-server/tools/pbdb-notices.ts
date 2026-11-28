@@ -25,6 +25,21 @@ export function ignoredFilterNotice(warnings: string[] | undefined): string | un
   return `PBDB could not use part of this query: ${warnings.join('; ')}. Correct or remove the named value before interpreting the result.`;
 }
 
+/** Disclose numeric age bounds PBDB ignores when a named interval is supplied. */
+export function intervalPrecedenceNotice(input: {
+  interval?: string | undefined;
+  max_ma?: number | undefined;
+  min_ma?: number | undefined;
+}): string | undefined {
+  if (!input.interval) return undefined;
+  const bounds: string[] = [];
+  if (input.max_ma != null) bounds.push(`max_ma=${input.max_ma}`);
+  if (input.min_ma != null) bounds.push(`min_ma=${input.min_ma}`);
+  return bounds.length
+    ? `PBDB's interval takes precedence over ${bounds.join(' and ')}.`
+    : undefined;
+}
+
 /** Join the present notice fragments into one string (the enrichment holds a single notice). */
 export function joinNotices(...parts: (string | undefined)[]): string {
   return parts.filter((p): p is string => Boolean(p)).join(' ');

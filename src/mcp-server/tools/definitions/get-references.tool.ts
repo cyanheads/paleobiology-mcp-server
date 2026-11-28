@@ -1,6 +1,6 @@
 /**
  * @fileoverview paleobiology_get_references — resolve the reference_no values on
- * occurrence and collection rows to bibliographic citations. One PBDB `refs/list`
+ * taxon, occurrence and collection records to bibliographic citations. One PBDB `refs/list`
  * request per call resolves up to {@link REFERENCES_PER_CALL} distinct ids; the
  * rest come back in remaining_reference_nos. A miss is a result (not_found),
  * never an error.
@@ -68,7 +68,7 @@ export const ReferenceSchema = z
 
 export const getReferencesTool = tool('paleobiology_get_references', {
   title: 'paleobiology-mcp-server: get bibliographic references',
-  description: `Resolve PBDB reference_no values — the source publication on every paleobiology_search_occurrences and paleobiology_search_collections row — to full citations with authors, year, title, publication, volume, pages, and DOI. Pass the ids from a page of rows in one call: the first ${REFERENCES_PER_CALL} distinct ids are resolved and any beyond that come back in remaining_reference_nos for a follow-up call. Ids PBDB has no reference for are listed in not_found. Results keep the order the ids were given.`,
+  description: `Resolve reference_no values from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections to full citations with authors, year, title, publication, volume, pages, and DOI. The first ${REFERENCES_PER_CALL} distinct ids are resolved and any beyond that come back in remaining_reference_nos for a follow-up call. Ids PBDB has no reference for are listed in not_found. Results keep the order the ids were given.`,
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     reference_nos: z
@@ -77,11 +77,11 @@ export const getReferencesTool = tool('paleobiology_get_references', {
           .number()
           .int()
           .positive()
-          .describe('A reference_no from an occurrence or collection row.'),
+          .describe('A reference_no from a taxon, occurrence or collection record.'),
       )
       .min(1)
       .describe(
-        `PBDB reference ids to resolve, from occurrence or collection rows. Repeats are resolved once. The first ${REFERENCES_PER_CALL} distinct ids are resolved per call; any remaining ids are returned for continuation.`,
+        `PBDB reference ids to resolve. Repeats are resolved once. The first ${REFERENCES_PER_CALL} distinct ids are resolved per call; any remaining ids are returned for continuation.`,
       ),
   }),
   output: z.object({
@@ -176,7 +176,7 @@ export const getReferencesTool = tool('paleobiology_get_references', {
 function missNotice(notFound: number[]): string | undefined {
   if (notFound.length === 0) return;
   const label = notFound.length === 1 ? 'reference_no' : 'reference_nos';
-  return `PBDB has no reference for ${label} ${notFound.join(', ')}. Take reference_no values from paleobiology_search_occurrences or paleobiology_search_collections rows.`;
+  return `PBDB has no reference for ${label} ${notFound.join(', ')}. Take reference_no values from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections.`;
 }
 
 /** Render names as `first last; …`. */

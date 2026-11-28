@@ -4,7 +4,7 @@ description: Use paleobiology_* tools to investigate fossil assemblages, compare
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.1"
+  version: "1.2"
 ---
 
 ## Scope
@@ -13,7 +13,7 @@ Use the Paleobiology Database for recorded fossil occurrences, fossil localities
 
 ## Identifiers
 
-- `paleobiology_get_taxon` returns the matched record's `taxon_no` and its accepted identity separately. Use `accepted_no` for accepted-clade searches; retain the matched identifier when discussing the queried record. A status does not necessarily mean synonymy.
+- `paleobiology_get_taxon` returns the matched record's `taxon_no` and its accepted identity separately. Use `accepted_no` for accepted-clade searches; retain the matched identifier when discussing the queried record. A status does not necessarily mean synonymy. Its optional `reference_no` cites the matched name entry. Consult that publication for the name and an occurrence’s reference for the fossil observation.
 - Occurrence rows supply `occurrence_no`, accepted taxon `accepted_no`, and, when recorded, `collection_no` and `reference_no`. Collections also supply collection and reference identifiers. Use these returned integers rather than guessing IDs from names.
 - `paleobiology_search_occurrences` issues `canvas_id` and a table name when staging succeeds. These identify temporary analytical data, not PBDB records.
 
@@ -32,11 +32,13 @@ Resolve the lineage with `paleobiology_get_taxon`, inspect the matched and accep
 
 ## Workflows
 
-**Locality and fauna.** From occurrence rows, collect distinct `collection_no` values and send them as an array to `paleobiology_search_collections` for locality, rock, and reconstruction context. To find the fauna at one locality, pass its single `collection_no` to `paleobiology_search_occurrences`. Pair state names with a country and county names with a state and country. An empty result can reflect missing locality metadata. For an entire named formation's assemblage, search occurrences by formation directly rather than treating one locality as representative. Keep collection counts, occurrence counts, and distinct accepted-taxon counts separate.
+**Locality and fauna.** From occurrence rows, collect distinct `collection_no` values and send them as an array to `paleobiology_search_collections` for locality, rock, and reconstruction context. Finish paging the attempted IDs before submitting `remaining_collection_nos` with the same filters and offset 0. To find the fauna at one locality, pass its single `collection_no` to `paleobiology_search_occurrences`. Pair state names with a country and county names with a state and country. An empty result can reflect missing locality metadata. For an entire named formation's assemblage, search occurrences by formation directly rather than treating one locality as representative. Keep collection counts, occurrence counts, and distinct accepted-taxon counts separate.
 
-**Time windows.** Interval lookup returns intervals with positive-duration overlap for a nonzero-width window; an explicit point query includes intervals meeting at that point. Do not turn a boundary lookup into an extra full stage in an analysis. Preserve the returned interval source and snapshot version when citing chronology.
+**Time windows.** Use a named interval or numeric bounds on occurrence, locality, and diversity searches. If you supply both, PBDB applies the named interval. Interval lookup returns intervals with positive-duration overlap for a nonzero-width window; an explicit point query includes intervals meeting at that point. Do not turn a boundary lookup into an extra full stage in an analysis. Preserve the returned interval source and snapshot version when citing chronology.
 
-**Canvas analysis.** A first occurrence page with further matches can stage up to 50,000 matching rows from the beginning of the same filtered set. The inline page remains the requested page; later-offset and complete-page calls do not acquire another whole set. If optional staging is unavailable, use the disclosed inline page and pagination rather than assuming a usable canvas exists.
+**Recorded names.** For a historical spelling, use `match_name` on occurrence search. `taxon_name` also includes synonyms. Use `base_id` for the accepted clade when comparing the same lithology across occurrences, localities, and diversity.
+
+**Canvas analysis.** With `limit` omitted, automatic staging starts above 100 matches or the deployment page cap, whichever is lower. To stage a smaller set for SQL, request an explicit first-page `limit` below the match count. Staging reads up to 50,000 matching rows from the beginning of the same filtered set. The inline page remains the requested page; later-offset and complete-page calls do not acquire another whole set. If optional staging is unavailable, use the disclosed inline page and pagination rather than assuming a usable canvas exists.
 
 Call `paleobiology_dataframe_describe` with the returned `canvas_id` for table and column names before writing SQL, then `paleobiology_dataframe_query` with a read-only query. Passing the same `canvas_id` to another staging search replaces its occurrence table; it does not append or preserve a second result beside it. The table expires with the canvas, so reacquire the source data after expiry.
 

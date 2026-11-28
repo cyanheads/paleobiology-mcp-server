@@ -14,6 +14,7 @@ export const ENVIRONMENTS = ['marine', 'terrestrial', 'freshwater'] as const;
 
 /** Most rows one call pulls; a larger `limit` is served at this cap, which the paging notice names. */
 const MAX_PAGE = 10_000;
+const DEFAULT_PAGE = 25;
 
 const PAGE_NOUNS = {
   paleobiology_search_collections: 'localities',
@@ -33,14 +34,16 @@ export function searchLimitSchema(noun: (typeof PAGE_NOUNS)[PagedTool]) {
   const positiveInteger = z.number().int().min(1);
   const schema = arePbdbClampLimitsEnabled() ? positiveInteger : positiveInteger.max(MAX_PAGE);
   return schema
-    .default(100)
+    .optional()
+    .meta({ default: DEFAULT_PAGE })
     .describe(
-      `Number of ${noun} requested for this page. The server serves at most ${MAX_PAGE} per call, and this deployment may serve fewer. The notice discloses the cap when applied. Pair with offset to page through matches.`,
+      `Number of ${noun} requested for this page (default ${DEFAULT_PAGE}). The server serves at most ${MAX_PAGE} per call, and this deployment may serve fewer. The notice discloses the cap when applied. Pair with offset to page through matches.`,
     );
 }
 
 /** Resolve the inline limit once per valid tool call and disclose any clamp. */
-export function resolveSearchLimit(tool: PagedTool, requested: number, ctx: Context) {
+export function resolveSearchLimit(tool: PagedTool, requested: number | undefined, ctx: Context) {
+  requested ??= DEFAULT_PAGE;
   const maximum = Math.min(MAX_PAGE, getServerConfig().pbdbMaxOccurrences);
   if (requested <= maximum) return { limit: requested, maximum };
 

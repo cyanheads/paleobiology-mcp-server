@@ -12,7 +12,11 @@ import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
 import { oneLine } from '@/mcp-server/tools/one-line.js';
 import { ENVIRONMENTS } from '@/mcp-server/tools/paging.js';
-import { emitNotice, ignoredFilterNotice } from '@/mcp-server/tools/pbdb-notices.js';
+import {
+  emitNotice,
+  ignoredFilterNotice,
+  intervalPrecedenceNotice,
+} from '@/mcp-server/tools/pbdb-notices.js';
 import { DiversitySummarySchema } from '@/services/pbdb/diversity-summary.js';
 import { getPbdbService } from '@/services/pbdb/pbdb-service.js';
 import type { DiversityFilter } from '@/services/pbdb/types.js';
@@ -29,7 +33,9 @@ const BinSchema = z
     sampled_in_bin: z.number().describe('Taxa with at least one occurrence inside this bin.'),
     implied: z
       .number()
-      .describe('Range-through taxa implied present in the bin but without an occurrence in it.'),
+      .describe(
+        'PBDB’s experimental count of additional distinct taxa inferred from imprecisely identified occurrences in this bin.',
+      ),
     originations: z
       .number()
       .describe(
@@ -91,6 +97,9 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     formation: blankAsUnset(z.string().optional()).describe(
       'Stored formation name, e.g. "Hell Creek"; comma lists and SQL wildcards are passed unchanged. Do not append Formation unless it is part of the stored name.',
     ),
+    lithology: blankAsUnset(z.string().optional()).describe(
+      'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
+    ),
     environment: blankAsUnset(z.enum(ENVIRONMENTS).optional()).describe(
       'Depositional environment: marine, terrestrial, or freshwater (lacustrine + fluvial).',
     ),
@@ -123,21 +132,21 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
         'Northern latitude edge in degrees; valid alone as a half-plane. PBDB normalizes inverted latitude bounds.',
       ),
     interval: blankAsUnset(z.string().optional()).describe(
-      'Named geologic interval bounding the span, e.g. "Mesozoic". Alternative to max_ma/min_ma.',
+      'Named geologic interval bounding the span, e.g. "Mesozoic". Takes precedence over max_ma and min_ma.',
     ),
     max_ma: z
       .number()
       .nonnegative()
       .optional()
       .describe(
-        'Older bound of the span in millions of years ago. Alternative to interval. When paired with min_ma it must be strictly greater — max_ma is the deeper-time end of the span.',
+        'Older bound of the span in millions of years ago. Ignored when interval is supplied. When paired with min_ma it must be strictly greater — max_ma is the deeper-time end of the span.',
       ),
     min_ma: z
       .number()
       .nonnegative()
       .optional()
       .describe(
-        'Younger bound of the span in millions of years ago. Alternative to interval. When paired with max_ma it must be strictly smaller — min_ma is the nearer-to-present end of the span.',
+        'Younger bound of the span in millions of years ago. Ignored when interval is supplied. When paired with max_ma it must be strictly smaller — min_ma is the nearer-to-present end of the span.',
       ),
   }),
   output: z.object({
@@ -237,6 +246,7 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     if (input.state) filter.state = input.state;
     if (input.county) filter.county = input.county;
     if (input.formation) filter.formation = input.formation;
+    if (input.lithology) filter.lithology = input.lithology;
     if (input.environment) filter.environment = input.environment;
     if (input.lngmin != null) filter.lngmin = input.lngmin;
     if (input.lngmax != null) filter.lngmax = input.lngmax;
@@ -264,8 +274,15 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     // An unresolvable base_name and a clade with no data in the span both return
     // zero bins; only PBDB's warning tells them apart.
     const clade = input.base_name ?? `taxon_no ${input.base_id}`;
+    const precedence = intervalPrecedenceNotice(input);
     const selectors = Object.entries(input)
-      .filter(([key, value]) => key !== 'base_name' && key !== 'base_id' && value !== undefined)
+      .filter(
+        ([key, value]) =>
+          key !== 'base_name' &&
+          key !== 'base_id' &&
+          !(precedence && (key === 'max_ma' || key === 'min_ma')) &&
+          value !== undefined,
+      )
       .map(([key, value]) => `${key}=${value}`)
       .join(', ');
     const oldest = bins[0];
@@ -277,10 +294,14 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     emitNotice(
       ctx,
       ignoredFilterNotice(warnings),
+      precedence,
       `PBDB time rule: timerule=${input.timerule ?? 'major'}.`,
       `Originations and extinctions are first/last appearances within the selected occurrence set, not established biological events. ${edges} recent=${input.recent}: ${input.recent ? 'known extant taxa range through to the present; other boundary effects remain' : 'ranges end at the latest selected fossil, including known extant taxa'}.`,
       bins.length === 0
         ? `No diversity bins for "${clade}" over the requested span. Verify the taxon with paleobiology_get_taxon and confirm the interval/Ma range overlaps its fossil range. Applied selectors: ${selectors}.`
+        : undefined,
+      bins.length > 0
+        ? 'Implied counts are experimental estimates from imprecisely identified occurrences. Range-through counts taxa whose range crosses both boundaries of a bin.'
         : undefined,
     );
     return summary === undefined ? { bins } : { bins, summary };
