@@ -12,7 +12,7 @@
     "ignorePatterns": []
   },
   "outdated": {
-    "allowlist": ["@duckdb/node-api"]
+    "allowlist": []
   },
   "lint": {},
   "packaging": {
