@@ -351,7 +351,11 @@ describe('PbdbService not-found reclassification', () => {
       okJson({ records: [{ oid: 'txn:1', rnk: 'genus', nam: 'Example' }] }),
     );
     await service.getTaxon({ name: 'Tyrannosaurus', showChildren: false }, ctx);
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(2);
+    expect(fetchWithTimeout.mock.calls[0]?.[0].pathname).toMatch(/\/taxa\/single\.json$/);
     expect(fetchWithTimeout.mock.calls[0]?.[3]).toMatchObject({ expectedStatuses: [400, 404] });
+    expect(fetchWithTimeout.mock.calls[1]?.[0].pathname).toMatch(/\/taxa\/list\.json$/);
+    expect(fetchWithTimeout.mock.calls[1]?.[3]).toMatchObject({ expectedStatuses: [] });
 
     fetchWithTimeout.mockReset();
     fetchWithTimeout.mockResolvedValue(okJson({ records: [], records_found: 0 }));

@@ -5,7 +5,7 @@
  * range{} wrapper), the not-found contract remap (occurrence_not_found /
  * taxon_not_found), the no-leak hardening (a clean typed not-found carries only
  * its reason — never the upstream statusCode/responseBody/requestId), the param
- * regex rejecting non-integer ids, the CC BY attribution both payloads carry
+ * regex rejecting non-integer ids, the PBDB attribution both payloads carry
  * (resources have no enrichment trailer to ride), and a non-not-found error
  * bubbling unchanged.
  *
@@ -69,13 +69,33 @@ describe('paleobiology://occurrence/{occurrence_no}', () => {
     expect(getOccurrence).toHaveBeenCalledWith(139292, ctx);
   });
 
+  it.each([
+    { occurrence_no: '3472', abund_value: '25', abund_unit: '%-specimens' },
+    { occurrence_no: '3468' },
+    { occurrence_no: '1', abund_unit: 'rank' },
+    { occurrence_no: '2', abund_value: '0' },
+  ])('returns only recorded abundance fields for $occurrence_no', async (record) => {
+    getOccurrence.mockResolvedValue(normalizeOccurrence(record));
+    const result = await occurrenceResource.handler(
+      occurrenceParams.parse({ occurrence_no: record.occurrence_no }),
+      createMockContext({ errors: occurrenceResource.errors }),
+    );
+    expect(result).toStrictEqual({
+      ...record,
+      occurrence_no: Number(record.occurrence_no),
+      attribution: PBDB_ATTRIBUTION,
+    });
+  });
+
   it('credits PBDB on the payload — resources have no enrichment trailer to ride', async () => {
     getOccurrence.mockResolvedValue({ occurrence_no: 139292 } satisfies Occurrence);
     const ctx = createMockContext({ errors: occurrenceResource.errors });
     const params = occurrenceParams.parse({ occurrence_no: '139292' });
     const result = (await occurrenceResource.handler(params, ctx)) as { attribution?: string };
     expect(result.attribution).toBe(PBDB_ATTRIBUTION);
-    expect(result.attribution).toMatch(/CC BY 4\.0/);
+    expect(result.attribution).toBe(
+      'Data from the Paleobiology Database (paleobiodb.org), CC0 1.0.',
+    );
   });
 
   it('preserves genuine ranks and omits unspecified markers on the resource (#41)', async () => {
@@ -202,7 +222,9 @@ describe('paleobiology://taxon/{taxon_no}', () => {
     const params = taxonParams.parse({ taxon_no: '54833' });
     const result = (await taxonResource.handler(params, ctx)) as { attribution?: string };
     expect(result.attribution).toBe(PBDB_ATTRIBUTION);
-    expect(result.attribution).toMatch(/CC BY 4\.0/);
+    expect(result.attribution).toBe(
+      'Data from the Paleobiology Database (paleobiodb.org), CC0 1.0.',
+    );
   });
 
   it('rejects a non-integer taxon_no at the param boundary', () => {

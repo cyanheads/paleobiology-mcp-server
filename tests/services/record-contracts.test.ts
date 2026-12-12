@@ -149,6 +149,7 @@ describe('record regressions', () => {
     };
     fetchMock.mockImplementation(async (input) => {
       const u = new URL(input instanceof Request ? input.url : input);
+      if (u.searchParams.has('match_name')) return Response.json({ records: [own] });
       return Response.json({
         records: u.pathname.endsWith('/single.json')
           ? [{ ...own, rnk: u.searchParams.has('name') ? 5 : 'genus' }]
@@ -197,6 +198,8 @@ describe('record regressions', () => {
       ])
         expect(text).toContain(value);
       expect(text).not.toContain('synonym of Tyrannosauridae');
+      expect(result.structuredContent).not.toHaveProperty('homonyms');
+      expect(result.structuredContent).not.toHaveProperty('notice');
     }
     const resource = await taxonResource.handler(
       { taxon_no: '38614' },

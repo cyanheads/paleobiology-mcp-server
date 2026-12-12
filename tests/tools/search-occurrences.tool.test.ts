@@ -74,6 +74,46 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
     getCanvas.mockReturnValue(undefined); // canvas disabled
   });
 
+  it('shows only measured abundance fields and retains unmeasured rows on both surfaces', async () => {
+    const rows = [
+      { occurrence_no: 3468 },
+      { occurrence_no: 3472, abund_value: '25', abund_unit: '%-specimens' },
+      { occurrence_no: 1, abund_value: '0' },
+      { occurrence_no: 2, abund_unit: 'individuals' },
+      { occurrence_no: 3, abund_value: '30.30', abund_unit: '%-volume' },
+      { occurrence_no: 4, abund_value: 'dominant', abund_unit: 'category' },
+      { occurrence_no: 5, abund_value: '1', abund_unit: 'rank' },
+    ];
+    stubRows(rows);
+    const result = await runToolContract(searchOccurrencesTool, { collection_no: 332 });
+    expect(result.structuredContent).toHaveProperty('occurrences', rows);
+    expect(
+      renderText(result.content)
+        .split('\n')
+        .filter((line) => line.startsWith('**abundance:**')),
+    ).toEqual([
+      '**abundance:** 25 %-specimens',
+      '**abundance:** 0',
+      '**abundance:** unit individuals',
+      '**abundance:** 30.30 %-volume',
+      '**abundance:** dominant category',
+      '**abundance:** 1 rank',
+    ]);
+  });
+
+  it('reports the default time rule on an inline final page with a numeric bound', async () => {
+    stubRows([tRex]);
+    const result = await runToolContract(searchOccurrencesTool, { min_ma: 0, timerule: '' });
+    expect(result.structuredContent).toMatchObject({
+      notice: expect.stringContaining('timerule=major'),
+    });
+    expect(renderText(result.content)).toContain('timerule=major');
+    expect(searchOccurrences).toHaveBeenCalledWith(
+      { minMa: 0, offset: 0, limit: 25 },
+      expect.anything(),
+    );
+  });
+
   it('preserves the taxonomically resolved synonym match', async () => {
     stubRows([{ ...tRex, occurrence_no: 139293, identified_name: 'cf. Tyrannosaurus rex' }], {
       recordsFound: 70,
@@ -1178,7 +1218,7 @@ describe('paleobiology_search_occurrences inline response budget (#23)', () => {
       totalCount: 22,
       notice:
         'Showing occurrences 1–5 of 22. Advance offset to 5 for the next page. Or raise limit (max 1000) to pull more per page.',
-      attribution: 'Data from the Paleobiology Database (paleobiodb.org), licensed CC BY 4.0.',
+      attribution: 'Data from the Paleobiology Database (paleobiodb.org), CC0 1.0.',
     });
     expect(result.content).toMatchInlineSnapshot(`
       [
@@ -1234,7 +1274,7 @@ describe('paleobiology_search_occurrences inline response budget (#23)', () => {
         {
           "text": "
 
-      **Source:** \`Data from the Paleobiology Database (paleobiodb.org), licensed CC BY 4.0.\`
+      **Source:** \`Data from the Paleobiology Database (paleobiodb.org), CC0 1.0.\`
       **22 total**
       > Showing occurrences 1–5 of 22. Advance offset to 5 for the next page. Or raise limit (max 1000) to pull more per page.",
           "type": "text",

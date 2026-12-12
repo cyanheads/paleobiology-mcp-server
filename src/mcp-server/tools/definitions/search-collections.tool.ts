@@ -11,6 +11,12 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
+import {
+  hasSearchFilter,
+  occurrenceSelection,
+  selectionModifiers,
+  selectionNotice,
+} from '@/mcp-server/tools/occurrence-selection.js';
 import { oneLine } from '@/mcp-server/tools/one-line.js';
 import { ENVIRONMENTS, resolveSearchLimit, searchLimitSchema } from '@/mcp-server/tools/paging.js';
 import {
@@ -83,7 +89,7 @@ const CollectionSchema = z
       .enum(['collection', 'taxon_filter'])
       .optional()
       .describe(
-        'Scope of n_occs: collection counts all occurrence records; taxon_filter counts records matching base_name or base_id, including descendants and synonyms.',
+        'Without a clade, collection counts all occurrence records at the locality even when preservation or id_quality narrows the localities. With base_name or base_id, taxon_filter counts records matching the clade (including descendants and synonyms) and those modifiers.',
       ),
     reference_no: z
       .number()
@@ -102,7 +108,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     base_name: blankAsUnset(z.string().optional()).describe(
-      'Clade-inclusive taxon filter — localities yielding this taxon or its descendants, e.g. "Dinosauria". Supply this or base_id, never both.',
+      'Clade-inclusive taxon filter — localities yielding this taxon or its descendants, e.g. "Dinosauria". PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id, never both.',
     ),
     base_id: z
       .number()
@@ -120,6 +126,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
       .describe(
         'Filter to 1–10,000 PBDB collection IDs, such as collection_no values from paleobiology_search_occurrences. The first 1,000 distinct IDs are attempted in input order, with other filters narrowing the results. Page that batch before submitting remaining_collection_nos.',
       ),
+    ...selectionModifiers,
     interval: blankAsUnset(z.string().optional()).describe(
       'Named geologic interval bounding the age, e.g. "Maastrichtian". Takes precedence over max_ma and min_ma.',
     ),
@@ -229,7 +236,9 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
       .describe(
         'Applied filters and guidance when no locality matched, localities remain past this page, offset ran past the match set, or PBDB ignored a filter value.',
       ),
-    attribution: z.string().describe('CC-BY data attribution for the Paleobiology Database.'),
+    attribution: z
+      .string()
+      .describe('Data source and license reported by the Paleobiology Database.'),
   },
   enrichmentTrailer: {
     attribution: { label: 'Source' },
@@ -238,7 +247,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
     {
       reason: 'missing_filter',
       code: JsonRpcErrorCode.InvalidParams,
-      when: 'The call carried only pagination fields — no collection, taxon, time, place, formation, lithology, or environment filter.',
+      when: 'No collection, taxon, time window, place, formation, lithology, or environment selector was supplied. Pagination, preservation, id_quality and timerule alone do not select localities.',
       recovery:
         'Provide at least one filter: collection_no, base_name or base_id, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, or environment.',
     },
@@ -274,7 +283,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
   ],
 
   async handler(input, ctx) {
-    if (!hasCollectionFilter(input)) {
+    if (!hasSearchFilter(input)) {
       throw ctx.fail(
         'missing_filter',
         'paleobiology_search_collections needs at least one filter (collection ID, taxon, geologic time, place, formation, lithology, or environment) — PBDB rejects an unfiltered collection query.',
@@ -304,29 +313,15 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
 
     const pageLimit = resolveSearchLimit('paleobiology_search_collections', input.limit, ctx);
     const filter: CollectionFilter = {
+      ...occurrenceSelection(input),
       limit: pageLimit.limit,
       offset: input.offset,
     };
-    if (input.base_name) filter.baseName = input.base_name;
-    if (input.base_id != null) filter.baseId = input.base_id;
     const distinctCollectionNos = input.collection_no ? [...new Set(input.collection_no)] : [];
     const remainingCollectionNos = distinctCollectionNos.slice(COLLECTION_IDS_PER_BATCH);
     if (input.collection_no) {
       filter.collectionNos = distinctCollectionNos.slice(0, COLLECTION_IDS_PER_BATCH);
     }
-    if (input.interval) filter.interval = input.interval;
-    if (input.max_ma != null) filter.maxMa = input.max_ma;
-    if (input.min_ma != null) filter.minMa = input.min_ma;
-    if (input.lngmin != null) filter.lngmin = input.lngmin;
-    if (input.lngmax != null) filter.lngmax = input.lngmax;
-    if (input.latmin != null) filter.latmin = input.latmin;
-    if (input.latmax != null) filter.latmax = input.latmax;
-    if (input.formation) filter.formation = input.formation;
-    if (input.country) filter.country = input.country;
-    if (input.state) filter.state = input.state;
-    if (input.county) filter.county = input.county;
-    if (input.lithology) filter.lithology = input.lithology;
-    if (input.environment) filter.environment = input.environment;
 
     const { collections, shown, total, offset, truncated, cap, warnings } =
       await getPbdbService().searchCollections(filter, ctx);
@@ -343,8 +338,12 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
     // rest of the query applied — for `lithology` that is the FULL unfiltered set.
     // Disclose it or the agent reads an unfiltered result as a match.
     const unknownIds = collectionWarnings(warnings, filter.collectionNos);
-    const ignored = ignoredFilterNotice(unknownIds.warnings);
     const precedence = intervalPrecedenceNotice(input);
+    const selection = joinNotices(
+      ignoredFilterNotice(unknownIds.warnings),
+      precedence,
+      selectionNotice(filter, 'search', total),
+    );
     const continuation =
       remainingCollectionNos.length > 0
         ? 'After paging this batch, pass remaining_collection_nos as collection_no with the same filters and offset 0.'
@@ -356,15 +355,14 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
       const pagedPastEnd = total > 0 && offset >= total;
       emitNotice(
         ctx,
-        ignored,
-        precedence,
+        selection,
         pagedPastEnd
           ? `Offset ${offset} is past the end of the ${total} matching localities. ` +
               `Lower offset to below ${total} — the filters themselves matched.`
           : `No localities matched the filters. Applied: ${Object.entries(input)
               .filter(
                 ([key, value]) =>
-                  !['limit', 'offset'].includes(key) &&
+                  !['limit', 'offset', 'timerule'].includes(key) &&
                   !(precedence && (key === 'max_ma' || key === 'min_ma')) &&
                   value !== undefined,
               )
@@ -387,8 +385,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
         shown,
         cap,
         guidance: joinNotices(
-          ignored,
-          precedence,
+          selection,
           `Showing localities ${first}–${last} of ${total}.`,
           `Advance offset to ${last} for the next page.`,
           pageLimit.notice,
@@ -396,7 +393,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
         ),
       });
     } else {
-      emitNotice(ctx, ignored, precedence, pageLimit.notice, continuation);
+      emitNotice(ctx, selection, pageLimit.notice, continuation);
     }
 
     const scope = filter.baseName != null || filter.baseId != null ? 'taxon_filter' : 'collection';
@@ -509,43 +506,4 @@ function collectionWarnings(
     );
   }
   return { warnings, count: unknownIds.length };
-}
-
-/** True when the call carries at least one real search selector (not just pagination). */
-function hasCollectionFilter(input: {
-  base_name?: string | undefined;
-  base_id?: number | undefined;
-  collection_no?: number[] | undefined;
-  interval?: string | undefined;
-  max_ma?: number | undefined;
-  min_ma?: number | undefined;
-  lngmin?: number | undefined;
-  lngmax?: number | undefined;
-  latmin?: number | undefined;
-  latmax?: number | undefined;
-  formation?: string | undefined;
-  country?: string | undefined;
-  state?: string | undefined;
-  county?: string | undefined;
-  lithology?: string | undefined;
-  environment?: string | undefined;
-}): boolean {
-  return (
-    input.base_name != null ||
-    input.base_id != null ||
-    input.collection_no != null ||
-    input.interval != null ||
-    input.max_ma != null ||
-    input.min_ma != null ||
-    input.lngmin != null ||
-    input.lngmax != null ||
-    input.latmin != null ||
-    input.latmax != null ||
-    input.formation != null ||
-    input.country != null ||
-    input.state != null ||
-    input.county != null ||
-    input.lithology != null ||
-    input.environment != null
-  );
 }

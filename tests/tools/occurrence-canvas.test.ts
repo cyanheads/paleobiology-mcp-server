@@ -114,6 +114,51 @@ afterEach(async () => {
   await canvas.shutdown(context);
 });
 
+it.each([true, false])(
+  'keeps the same selection on page and set (staging success=%s)',
+  async (success) => {
+    serve(fiveRexes, { recordsFound: 5, warnings: ['locality warning'] });
+    const service = pbdb.getPbdbService();
+    if (!success)
+      vi.mocked(service.searchOccurrenceSet).mockRejectedValueOnce(
+        new McpError(JsonRpcErrorCode.ServiceUnavailable, 'Unavailable'),
+      );
+    const result = await runToolContract(searchOccurrencesTool, {
+      base_name: 'Dinosauria',
+      interval: 'Maastrichtian',
+      min_ma: 0,
+      limit: 1,
+      timerule: 'overlap',
+      preservation: ['regular', 'form'],
+      id_quality: 'certain',
+    });
+    expect(result.structuredContent).toMatchObject({
+      spilled: success,
+      row_count: success ? 5 : 1,
+    });
+    for (const method of [service.searchOccurrences, service.searchOccurrenceSet]) {
+      expect(method).toHaveBeenCalledWith(
+        expect.objectContaining({
+          timerule: 'overlap',
+          preservation: ['regular', 'form'],
+          idQuality: 'certain',
+        }),
+        expect.anything(),
+      );
+    }
+    for (const part of [
+      'timerule=overlap',
+      'Advance offset to 1',
+      'locality warning',
+      'interval takes precedence over min_ma=0.',
+      success ? 'all 5 matching occurrences' : 'Retry this first page',
+    ]) {
+      expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(part) });
+      expect(JSON.stringify(result.content)).toContain(part);
+    }
+  },
+);
+
 it('preserves fractional ages and coordinates after an integral preview', async () => {
   const fractionalId = SCHEMA_SNIFF_ROWS + 1;
   const rows: Occurrence[] = Array.from({ length: SCHEMA_SNIFF_ROWS }, (_, i) => ({
@@ -143,6 +188,47 @@ it('preserves fractional ages and coordinates after an integral preview', async 
     rows: [{ min_ma: 66.25, lng: -110.75, lat: 45.125 }],
   });
   expect(JSON.stringify(queried.content)).toContain('66.25');
+});
+
+it('keeps nullable text abundance columns first populated beyond schema inference', async () => {
+  const rows = wideRows(SCHEMA_SNIFF_ROWS);
+  rows.push(
+    { occurrence_no: 101, abund_value: '30.30', abund_unit: '%-volume' },
+    { occurrence_no: 102, abund_value: 'dominant', abund_unit: 'category' },
+    { occurrence_no: 103, abund_value: '0' },
+    { occurrence_no: 104, abund_unit: 'specimens' },
+  );
+  serve(rows);
+  const staged = await runToolContract(searchOccurrencesTool, { collection_no: 332, limit: 1 });
+  const handle = searchOccurrencesTool.output.parse(staged.structuredContent);
+  const canvas_id = CanvasIdSchema.parse(handle.canvas_id);
+  expect(handle.occurrences).toEqual([rows[0]]);
+  const described = await runToolContract(dataframeDescribeTool, { canvas_id });
+  expect(described.structuredContent).toMatchObject({
+    tables: [
+      {
+        columns: expect.arrayContaining([
+          { name: 'abund_value', type: 'VARCHAR', engine_type: 'VARCHAR', nullable: true },
+          { name: 'abund_unit', type: 'VARCHAR', engine_type: 'VARCHAR', nullable: true },
+        ]),
+      },
+    ],
+  });
+  const queried = await runToolContract(dataframeQueryTool, {
+    canvas_id,
+    sql: `SELECT abund_value, abund_unit FROM ${handle.table_name} WHERE occurrence_no >= 100 ORDER BY occurrence_no`,
+  });
+  const expected = [
+    { abund_value: null, abund_unit: null },
+    { abund_value: '30.30', abund_unit: '%-volume' },
+    { abund_value: 'dominant', abund_unit: 'category' },
+    { abund_value: '0', abund_unit: null },
+    { abund_value: null, abund_unit: 'specimens' },
+  ];
+  expect(queried.structuredContent).toMatchObject({ rows: expected });
+  const [block] = queried.content;
+  expect(block?.type).toBe('text');
+  if (block?.type === 'text') expect(JSON.parse(block.text)).toMatchObject({ rows: expected });
 });
 
 it('retains sparse columns and nested classification first populated after the preview', async () => {

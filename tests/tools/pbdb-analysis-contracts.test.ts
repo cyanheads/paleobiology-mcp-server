@@ -8,6 +8,8 @@ import { taxonResource } from '@/mcp-server/resources/definitions/taxon.resource
 import { getDiversityTool } from '@/mcp-server/tools/definitions/get-diversity.tool.js';
 import { getTaxonTool } from '@/mcp-server/tools/definitions/get-taxon.tool.js';
 import { listIntervalsTool } from '@/mcp-server/tools/definitions/list-intervals.tool.js';
+import { searchCollectionsTool } from '@/mcp-server/tools/definitions/search-collections.tool.js';
+import { searchOccurrencesTool } from '@/mcp-server/tools/definitions/search-occurrences.tool.js';
 import { initIntervalIndex } from '@/services/intervals/interval-index.js';
 import { initPbdbService } from '@/services/pbdb/pbdb-service.js';
 
@@ -37,6 +39,151 @@ describe('PBDB analysis contracts', () => {
     initPbdbService({} as never);
     initIntervalIndex();
   });
+
+  const searches = [
+    ['occurrences', (input: object) => runToolContract(searchOccurrencesTool, input)],
+    ['collections', (input: object) => runToolContract(searchCollectionsTool, input)],
+  ] as const;
+  const analyses = [
+    ...searches,
+    ['diversity', (input: object) => runToolContract(getDiversityTool, input)],
+  ] as const;
+
+  describe.each(analyses)('%s selection', (name, run) => {
+    it('leaves the default selection to PBDB in a single request', async () => {
+      respond({ records: [], records_found: 0 });
+      const result = await run({ base_name: 'Dinosauria' });
+      expect(result.isError).toBeFalsy();
+      expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
+      const params = new URL(fetchWithTimeout.mock.calls[0]![0]).searchParams;
+      for (const key of ['pres', 'idqual', 'timerule']) expect(params.has(key)).toBe(false);
+      expect(rendered(result).includes('timerule=')).toBe(name === 'diversity');
+    });
+
+    it.each([
+      { preservation: ['regular'] },
+      { preservation: ['form'] },
+      { id_quality: 'certain' },
+      { id_quality: 'uncertain' },
+      { id_quality: 'new' },
+      { preservation: ['regular', 'ichno'], id_quality: 'genus_certain' },
+    ])('sends %j once and echoes empty selectors', async ({ preservation, id_quality }) => {
+      respond({ records: [], records_found: 0, warnings: ['unresolved name'] });
+      const result = await run({
+        base_name: 'Dinosauria',
+        interval: 'Mesozoic',
+        preservation,
+        id_quality,
+      });
+      expect(result.isError).toBeFalsy();
+      expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
+      const params = new URL(fetchWithTimeout.mock.calls[0]![0]).searchParams;
+      expect(params.get('pres')).toBe(preservation?.join(',') ?? null);
+      expect(params.get('idqual')).toBe(id_quality ?? null);
+      for (const part of [
+        'unresolved name',
+        'timerule=major',
+        'interval=Mesozoic',
+        ...(preservation ? [`preservation=${preservation}`] : []),
+        ...(id_quality ? [`id_quality=${id_quality}`] : []),
+      ]) {
+        expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(part) });
+        expect(rendered(result)).toContain(part);
+      }
+    });
+
+    it('accepts a single preservation class through framework argument repair', async () => {
+      respond({ records: [], records_found: 0 });
+      const result = await run({ base_name: 'Dinosauria', preservation: 'form' });
+      expect(result.isError).toBeFalsy();
+      expect(new URL(fetchWithTimeout.mock.calls[0]![0]).searchParams.get('pres')).toBe('form');
+      expect(rendered(result)).toContain('preservation=form');
+    });
+
+    it.each([
+      { preservation: [] },
+      { preservation: ['regular', 'bad'] },
+      { preservation: 'bad' },
+      { id_quality: 'bad' },
+      { timerule: 'defined' },
+    ])('rejects %j before fetch', async (input) => {
+      respond({ records: [], records_found: 0 });
+      const result = await run({ base_name: 'Dinosauria', ...input });
+      expect(result.isError).toBe(true);
+      expect(rendered(result)).toContain(Object.keys(input)[0]);
+      expect(fetchWithTimeout).not.toHaveBeenCalled();
+    });
+
+    it.each([{ timerule: 'overlap' }, { id_quality: 'certain' }, { preservation: ['form'] }])(
+      'requires a selector besides %j',
+      async (input) => {
+        respond({ records: [], records_found: 0 });
+        const result = await run(input);
+        expect(result.isError).toBe(true);
+        expect(result.structuredContent).toMatchObject({
+          error: { data: { reason: 'missing_filter', recovery: { hint: expect.any(String) } } },
+        });
+        expect(rendered(result)).toContain('missing_filter');
+        expect(fetchWithTimeout).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe.each(searches)('%s time selection', (_name, run) => {
+    it.each([
+      { interval: 'Maastrichtian', timerule: 'contain' },
+      { max_ma: 72, timerule: 'overlap' },
+      { min_ma: 0, timerule: 'major' },
+      { min_ma: 66, timerule: '  ', id_quality: '' },
+      { interval: 'Maastrichtian' },
+    ])('reports the effective rule past the end for %j', async (input) => {
+      respond({ records: [], records_found: 5 });
+      const result = await run({ ...input, offset: 5 });
+      expect(result.isError).toBeFalsy();
+      const params = new URL(fetchWithTimeout.mock.calls[0]![0]).searchParams;
+      const rule = input.timerule?.trim() || null;
+      expect(params.get('timerule')).toBe(rule);
+      expect(params.has('idqual')).toBe(false);
+      for (const part of ['Offset 5 is past the end', `timerule=${rule ?? 'major'}`]) {
+        expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(part) });
+        expect(rendered(result)).toContain(part);
+      }
+    });
+
+    it('omits the rule from empty selectors without a time window', async () => {
+      respond({ records: [], records_found: 0 });
+      const result = await run({ base_name: 'Dinosauria', timerule: 'contain', interval: ' ' });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        notice: expect.stringContaining('base_name=Dinosauria'),
+      });
+      expect(JSON.stringify(result)).not.toContain('timerule');
+    });
+  });
+
+  it.each([
+    [undefined, 41, 'collection', 'occurrences in locality'],
+    ['Dinosauria', 5, 'taxon_filter', 'occurrences matching taxon filter'],
+  ] as const)(
+    'preserves the count scope at locality 11582 for form taxa with clade %s',
+    async (base_name, n_occs, scope, label) => {
+      respond({ records_found: 1, records: [{ collection_no: '11582', n_occs }] });
+      const result = await runToolContract(searchCollectionsTool, {
+        collection_no: [11582],
+        base_name,
+        preservation: ['form'],
+      });
+      expect(result.structuredContent).toMatchObject({
+        totalCount: 1,
+        collections: [{ collection_no: 11582, n_occs, n_occs_scope: scope }],
+      });
+      const params = new URL(fetchWithTimeout.mock.calls[0]![0]).searchParams;
+      expect(params.get('pres')).toBe('form');
+      expect(params.get('base_name')).toBe(base_name ?? null);
+      expect(rendered(result)).toContain(`**${label}:** ${n_occs}`);
+      expect(rendered(result)).toContain(`**n_occs_scope:** ${scope}`);
+    },
+  );
 
   it.each(compactTaxa)(
     'mirrors compact extant status through tool and resource for $oid',

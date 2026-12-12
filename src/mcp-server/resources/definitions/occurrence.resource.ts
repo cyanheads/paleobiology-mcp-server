@@ -1,7 +1,7 @@
 /**
  * @fileoverview paleobiology://occurrence/{occurrence_no} — one fossil occurrence.
  * Convenience mirror of a single-occurrence read (full show blocks: modern +
- * paleo coords, classification, strata, locality). The same data is reachable
+ * paleo coords, classification, strata, locality, abundance). The same data is reachable
  * for tool-only clients via paleobiology_search_occurrences.
  * @module mcp-server/resources/definitions/occurrence.resource
  */
@@ -15,7 +15,7 @@ export const occurrenceResource = resource('paleobiology://occurrence/{occurrenc
   name: 'Fossil occurrence',
   title: 'paleobiology-mcp-server: fossil occurrence',
   description:
-    'Read one fossil occurrence by its integer occurrence_no (obtained from paleobiology_search_occurrences output rows). Returns the accepted and identified names, age as both a named interval and a Ma range, modern and paleo coordinates distinctly, formation/strata, locality, and an attribution field carrying the CC BY 4.0 source credit.',
+    'Read one fossil occurrence by its integer occurrence_no (obtained from paleobiology_search_occurrences output rows). Returns the accepted and identified names, age as both a named interval and a Ma range, modern and paleo coordinates distinctly, formation/strata, locality, recorded abundance (abund_value and abund_unit when available), and an attribution field with the data source and license.',
   mimeType: 'application/json',
   params: z.object({
     occurrence_no: z
@@ -37,7 +37,7 @@ export const occurrenceResource = resource('paleobiology://occurrence/{occurrenc
     const occurrenceNo = Number(params.occurrence_no);
     try {
       // The occurrence tools credit PBDB through their `attribution` enrichment;
-      // resources have no enrichment mechanism, so the CC BY credit rides as a
+      // resources have no enrichment mechanism, so the PBDB credit rides as a
       // plain payload field and every PBDB-returning surface self-credits.
       return {
         ...(await getPbdbService().getOccurrence(occurrenceNo, ctx)),

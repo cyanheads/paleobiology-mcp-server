@@ -2,7 +2,7 @@
  * @fileoverview Tests for the paleobiology://reference/{reference_no} resource.
  * Drives the real PbdbService against a `refs/list` fetch fake (live capture in
  * tests/fixtures/pbdb-refs-list.json): the payload is the same record
- * paleobiology_get_references returns plus the CC BY attribution, a miss fails
+ * paleobiology_get_references returns plus the PBDB attribution, a miss fails
  * `reference_not_found` with its declared recovery, and the param regex rejects
  * non-integer ids before any request.
  * @module tests/resources/reference.resource
@@ -36,7 +36,7 @@ afterEach(() => {
 });
 
 describe('paleobiology://reference/{reference_no}', () => {
-  it('returns the same record as paleobiology_get_references, plus the CC BY attribution', async () => {
+  it('returns the same record as paleobiology_get_references, plus the PBDB attribution', async () => {
     const ctx = createMockContext({ errors: referenceResource.errors });
     const result = await referenceResource.handler(params.parse({ reference_no: '149' }), ctx);
 

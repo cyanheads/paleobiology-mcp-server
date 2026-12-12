@@ -10,7 +10,7 @@
  * @module services/intervals/interval-index
  */
 
-import type { Interval, IntervalLevel } from '../pbdb/types.js';
+import type { DiversityFilter, Interval, IntervalLevel } from '../pbdb/types.js';
 import { INTERNATIONAL_INTERVALS, SNAPSHOT_GENERATED } from './time-scale-data.js';
 
 /** Normalize an interval name for case-insensitive lookup. */
@@ -74,6 +74,65 @@ export class IntervalIndex {
   /** Exact (case-insensitive) interval lookup by name. */
   byName(name: string): Interval | undefined {
     return this.byNameExact.get(norm(name));
+  }
+
+  /** PBDB uses the outermost edges of all named intervals, even when the list has gaps. */
+  private namedSpan(names: string) {
+    let maxMa = -Infinity;
+    let minMa = Infinity;
+    // Resolve each name as it ends so an unknown interval can stop a long list immediately.
+    let start = 0;
+    for (let end = 0; end <= names.length; end++) {
+      if (end < names.length && names[end] !== ',' && names[end] !== '-') continue;
+      const interval = this.byName(names.slice(start, end));
+      if (!interval) return;
+      maxMa = Math.max(maxMa, interval.max_ma);
+      minMa = Math.min(minMa, interval.min_ma);
+      start = end + 1;
+    }
+    return { maxMa, minMa };
+  }
+
+  /**
+   * PBDB drops partial diversity bins under every time rule. Only infer cuts on the
+   * bundled scale. A regional name supersedes numeric bounds just like a known name.
+   */
+  diversityCuts(filter: Pick<DiversityFilter, 'interval' | 'maxMa' | 'minMa' | 'resolution'>) {
+    const span = filter.interval ? this.namedSpan(filter.interval) : filter;
+    if (!span) return;
+    const { maxMa, minMa } = span;
+    if (maxMa === undefined && minMa === undefined) return;
+
+    const cuts = this.intervals
+      .filter(
+        (iv) =>
+          iv.level === filter.resolution &&
+          ((maxMa !== undefined && iv.min_ma < maxMa && maxMa < iv.max_ma) ||
+            (minMa !== undefined && iv.min_ma < minMa && minMa < iv.max_ma)),
+      )
+      .sort(oldestFirst);
+    const oldest = cuts[0];
+    const youngest = cuts.at(-1);
+    if (!oldest || !youngest) return;
+
+    const coversBin = (level: IntervalLevel) =>
+      this.intervals.some(
+        (iv) =>
+          iv.level === level &&
+          (maxMa === undefined || maxMa >= iv.max_ma) &&
+          (minMa === undefined || minMa <= iv.min_ma),
+      );
+    let finer: 'epoch' | 'age' | undefined;
+    if (!coversBin(filter.resolution)) {
+      if (filter.resolution === 'period' && coversBin('epoch')) finer = 'epoch';
+      else if (filter.resolution !== 'age' && coversBin('age')) finer = 'age';
+    }
+    return {
+      cuts,
+      maxMa: maxMa === undefined ? undefined : Math.max(maxMa, oldest.max_ma),
+      minMa: minMa === undefined ? undefined : Math.min(minMa, youngest.min_ma),
+      finer,
+    };
   }
 
   /**

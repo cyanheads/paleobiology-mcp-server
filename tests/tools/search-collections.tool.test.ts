@@ -85,6 +85,40 @@ describe('paleobiology_search_collections', () => {
     expect(getEnrichment(ctx)).toMatchObject({ totalCount: 1 });
   });
 
+  it.each([0, 1, 2])('retains time rule and batch guidance at offset %i', async (offset) => {
+    searchCollections.mockResolvedValue(
+      result(offset === 2 ? [] : [hellCreek], {
+        offset,
+        cap: 1,
+        total: 2,
+        truncated: offset === 0,
+        warnings: ['locality warning'],
+      }),
+    );
+    const response = await runToolContract(searchCollectionsTool, {
+      collection_no: Array.from({ length: 1001 }, (_, index) => 11917 + index),
+      interval: 'Maastrichtian',
+      min_ma: 0,
+      timerule: 'contain',
+      offset,
+      limit: 1,
+      preservation: ['regular'],
+      id_quality: 'genus_certain',
+    });
+    expect(response.structuredContent).toMatchObject({ remaining_collection_nos: [12917] });
+    for (const part of [
+      'timerule=contain',
+      'interval takes precedence over min_ma=0.',
+      'locality warning',
+      'pass remaining_collection_nos',
+      ...(offset === 0 ? ['Advance offset to 1'] : []),
+      ...(offset === 2 ? ['past the end'] : []),
+    ]) {
+      expect(response.structuredContent).toMatchObject({ notice: expect.stringContaining(part) });
+      expect(renderText(response.content)).toContain(part);
+    }
+  });
+
   it('preserves an interval-only collection page without a precedence notice', async () => {
     searchCollections.mockResolvedValue(result([hellCreek], { total: 537, truncated: true }));
     const out = await runToolContract(searchCollectionsTool, {

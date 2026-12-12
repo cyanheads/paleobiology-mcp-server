@@ -44,7 +44,13 @@ export type DiversityResolution = 'period' | 'epoch' | 'age';
 export type DiversityCount = 'genera' | 'species' | 'families';
 
 /** PBDB temporal selection and diversity binning rules exposed to callers. */
-export const DIVERSITY_TIME_RULES = ['contain', 'major', 'overlap'] as const;
+export const TIME_RULES = ['contain', 'major', 'overlap'] as const;
+
+/** PBDB occurrence preservation classes, combinable in a single request. */
+export const PRESERVATION_TYPES = ['regular', 'form', 'ichno'] as const;
+
+/** PBDB filters on the modifiers attached to a recorded identification. */
+export const ID_QUALITIES = ['certain', 'genus_certain', 'uncertain', 'new'] as const;
 
 /** Geologic-interval level in PBDB's international time scale. */
 export type IntervalLevel = 'eon' | 'era' | 'period' | 'epoch' | 'age';
@@ -61,8 +67,10 @@ export type IntervalRank = IntervalLevel | (string & {});
 // Raw upstream records (vocab=pbdb)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Raw `/occs/list` + `/occs/single` record (vocab=pbdb, show=coords,loc,strat,class,paleoloc). */
+/** Raw `/occs/list` + `/occs/single` record (vocab=pbdb, show=coords,loc,strat,class,paleoloc,abund). */
 export interface PbdbOccurrenceRecord {
+  abund_unit?: string;
+  abund_value?: string | number;
   accepted_name?: string;
   accepted_no?: string;
   accepted_rank?: string;
@@ -232,6 +240,8 @@ export interface PbdbResponse<T, Meta extends PbdbResponseMeta = PbdbResponseMet
 export type Occurrence = {
   occurrence_no: number;
   collection_no?: number;
+  abund_value?: string;
+  abund_unit?: string;
   identified_name?: string;
   identified_rank?: TaxonRank;
   accepted_name?: string;
@@ -286,6 +296,9 @@ export interface Taxon {
   children_truncated?: boolean;
   classification: TaxonClassification;
   extant?: boolean;
+  /** A literal-name check was attempted but could not establish all alternatives. */
+  homonymCheckIncomplete?: true;
+  homonyms?: TaxonHomonym[];
   name?: string;
   occurrence_count?: number;
   parent_name?: string;
@@ -297,6 +310,16 @@ export interface Taxon {
   rank?: TaxonRank;
   reference_no?: number;
   status?: string;
+  taxon_no: number;
+}
+
+/** A distinct matched name, before any redirection to an accepted taxon. */
+export interface TaxonHomonym {
+  class?: string;
+  name: string;
+  occurrence_count?: number;
+  phylum?: string;
+  rank: TaxonRank;
   taxon_no: number;
 }
 
@@ -378,31 +401,38 @@ export interface Collection {
   state?: string;
 }
 
-/** Filter args for an occurrence search. */
-export interface OccurrenceFilter {
+/** Selection applied upstream before paging localities or occurrences, or computing diversity. */
+export interface OccurrenceSelection {
   /** Clade-inclusive taxon id — PBDB `base_id=txn:<n>`. Mutually exclusive with `baseName`. */
   baseId?: number;
   baseName?: string;
-  /** Restrict to occurrences from a single collection (locality) — PBDB `coll_id`. */
-  collectionNo?: number;
   country?: string;
   county?: string;
   environment?: EnvironmentFilter;
   formation?: string;
+  idQuality?: (typeof ID_QUALITIES)[number];
   interval?: string;
   latmax?: number;
   latmin?: number;
-  limit: number;
   lithology?: string;
   lngmax?: number;
   lngmin?: number;
-  /** Matches recorded names syntactically, including PBDB comma lists and wildcards. */
-  matchName?: string;
   maxMa?: number;
   minMa?: number;
+  preservation?: readonly (typeof PRESERVATION_TYPES)[number][];
+  state?: string;
+  timerule?: (typeof TIME_RULES)[number];
+}
+
+/** Filter args for an occurrence search. */
+export interface OccurrenceFilter extends OccurrenceSelection {
+  /** Restrict to occurrences from a single collection (locality) — PBDB `coll_id`. */
+  collectionNo?: number;
+  limit: number;
+  /** Matches recorded names syntactically, including PBDB comma lists and wildcards. */
+  matchName?: string;
   /** Rows to skip before this page — PBDB `offset`, paired with `limit`. */
   offset: number;
-  state?: string;
   taxonName?: string;
 }
 
@@ -418,55 +448,22 @@ export interface TaxonLookup {
 }
 
 /** Filter args for a collection search. */
-export interface CollectionFilter {
-  /** Clade-inclusive taxon id — PBDB `base_id=txn:<n>`. Mutually exclusive with `baseName`. */
-  baseId?: number;
-  baseName?: string;
+export interface CollectionFilter extends OccurrenceSelection {
   /** Restrict to known locality IDs — comma-separated PBDB `coll_id`. */
   collectionNos?: number[];
-  country?: string;
-  county?: string;
-  environment?: EnvironmentFilter;
-  formation?: string;
-  interval?: string;
-  latmax?: number;
-  latmin?: number;
   limit: number;
-  lithology?: string;
-  lngmax?: number;
-  lngmin?: number;
-  maxMa?: number;
-  minMa?: number;
   offset: number;
-  state?: string;
 }
 
 /**
  * Filter args for a diversity curve. Exactly one clade selector is required —
  * `baseName` or `baseId`; the tool boundary rejects neither and both.
  */
-export interface DiversityFilter {
-  /** Clade-inclusive taxon id — PBDB `base_id=txn:<n>`. Mutually exclusive with `baseName`. */
-  baseId?: number;
-  baseName?: string;
+export interface DiversityFilter extends OccurrenceSelection {
   count: DiversityCount;
-  country?: string;
-  county?: string;
-  environment?: EnvironmentFilter;
-  formation?: string;
-  interval?: string;
-  latmax?: number;
-  latmin?: number;
-  lithology?: string;
-  lngmax?: number;
-  lngmin?: number;
-  maxMa?: number;
-  minMa?: number;
   /** Extend known extant taxa to the present; false omits PBDB's presence parameter. */
   recent?: boolean;
   resolution: DiversityResolution;
-  state?: string;
-  timerule?: (typeof DIVERSITY_TIME_RULES)[number];
 }
 
 /** A paged collection result with truncation disclosure. */
@@ -567,6 +564,5 @@ export interface ReferenceLookup {
   references: Reference[];
 }
 
-/** The CC-BY attribution string surfaced as provenance on every data response. */
-export const PBDB_ATTRIBUTION =
-  'Data from the Paleobiology Database (paleobiodb.org), licensed CC BY 4.0.';
+/** PBDB's datainfo metadata identifies public records as CC0 1.0. */
+export const PBDB_ATTRIBUTION = 'Data from the Paleobiology Database (paleobiodb.org), CC0 1.0.';

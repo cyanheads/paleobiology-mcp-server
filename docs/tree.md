@@ -1,6 +1,6 @@
 # paleobiology-mcp-server - Directory Structure
 
-Generated on: 2026-11-28 08:23:34
+Generated on: 2026-12-12 17:32:22
 
 ```text
 paleobiology-mcp-server/
@@ -171,6 +171,7 @@ paleobiology-mcp-server/
 │   │       │   └── search-occurrences.tool.ts
 │   │       ├── blank-as-unset.ts
 │   │       ├── country-filter.ts
+│   │       ├── occurrence-selection.ts
 │   │       ├── one-line.ts
 │   │       ├── paging.ts
 │   │       └── pbdb-notices.ts
@@ -206,7 +207,8 @@ paleobiology-mcp-server/
 │   │   ├── pbdb-normalizers.test.ts
 │   │   ├── pbdb-not-found.test.ts
 │   │   ├── record-contracts.test.ts
-│   │   └── reference-text-cost.test.ts
+│   │   ├── reference-text-cost.test.ts
+│   │   └── taxon-homonyms.test.ts
 │   └── tools/
 │       ├── blank-as-unset.test.ts
 │       ├── country-filter.test.ts
@@ -216,6 +218,7 @@ paleobiology-mcp-server/
 │       ├── get-taxon.tool.test.ts
 │       ├── list-intervals.tool.test.ts
 │       ├── occurrence-canvas.test.ts
+│       ├── occurrence-timeout.test.ts
 │       ├── one-line.test.ts
 │       ├── output-policy.test.ts
 │       ├── pbdb-analysis-contracts.test.ts

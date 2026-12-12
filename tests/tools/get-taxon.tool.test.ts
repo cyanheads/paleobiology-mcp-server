@@ -5,7 +5,7 @@
  * upstream-4xx → clean-not-found reclassification (asserting NO statusCode /
  * requestId / responseBody leaks onto the agent-facing error), show_children,
  * sparse upstream payloads, the required-field fail-loud (a taxon missing
- * accepted_name or rank is rejected, not emitted), the CC BY attribution
+ * accepted_name or rank is rejected, not emitted), the PBDB attribution
  * enrichment, format() parity with upstream line breaks flattened in content[],
  * and output-schema conformance.
  *
@@ -79,14 +79,14 @@ describe('paleobiology_get_taxon', () => {
     );
   });
 
-  it('emits the CC BY attribution enrichment, like every other PBDB-backed tool', async () => {
+  it('emits the PBDB attribution enrichment, like every other PBDB-backed tool', async () => {
     getTaxon.mockResolvedValue(fullTaxon());
     const ctx = createMockContext({ errors: getTaxonTool.errors });
     const input = getTaxonTool.input.parse({ name: 'Tyrannosaurus' });
     await getTaxonTool.handler(input, ctx);
 
     expect(String(getEnrichment(ctx).attribution)).toMatch(/Paleobiology Database/);
-    expect(String(getEnrichment(ctx).attribution)).toMatch(/CC BY 4\.0/);
+    expect(String(getEnrichment(ctx).attribution)).toMatch(/CC0 1\.0/);
     // The trailer label is what renders it as `**Source:**` for content[]-only clients.
     expect(getTaxonTool.enrichmentTrailer?.attribution?.label).toBe('Source');
   });
@@ -158,6 +158,38 @@ describe('paleobiology_get_taxon', () => {
       '**children page:** children_offset 0, through child 3 — children_truncated: no, this page reaches the end of the child list.',
     );
   });
+
+  it.each([true, false])(
+    'preserves homonym and child paging guidance together (truncated %s)',
+    async (truncated) => {
+      getTaxon.mockResolvedValue({
+        ...fullTaxon(),
+        homonyms: [
+          { taxon_no: 2, name: 'Other\n### name', rank: 'genus', class: 'Class\n### line' },
+        ],
+        children: truncated ? childPage(200, 0) : [],
+        children_offset: truncated ? 0 : 400,
+        children_truncated: truncated,
+      });
+      const result = await runToolContract(getTaxonTool, {
+        name: 'Tyrannosaurus',
+        show_children: true,
+        children_offset: truncated ? 0 : 400,
+      });
+      const page = truncated ? 'Advance children_offset to 200' : 'Lower children_offset';
+      expect(result.structuredContent).toHaveProperty('notice', expect.stringContaining(page));
+      expect(result.structuredContent).toHaveProperty('notice', expect.stringContaining('base_id'));
+      expect(result.structuredContent).toMatchObject({
+        homonyms: [{ name: 'Other\n### name', class: 'Class\n### line' }],
+      });
+      const text = renderText(result.content);
+      expect(text).toContain(page);
+      expect(text).toContain('base_id');
+      expect(text).toContain('Other ### name');
+      expect(text).toContain('Class ### line');
+      expect(text).not.toMatch(/^###/m);
+    },
+  );
 
   it.each([true, false])(
     'names the matched taxon in child paging notices (truncated %s)',

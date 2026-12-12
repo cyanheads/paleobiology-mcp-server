@@ -8,7 +8,7 @@
  * results (`not_found` + notice), the per-call cap and `remaining_reference_nos`,
  * dedupe, schema rejections that never reach PBDB, sparse records, verbatim
  * upstream text in structuredContent vs CR/LF-flattened text in content[], and
- * the CC BY attribution trailer.
+ * the PBDB attribution trailer.
  * @module tests/tools/get-references.tool
  */
 

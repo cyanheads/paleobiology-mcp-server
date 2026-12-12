@@ -1,6 +1,6 @@
 # paleobiology-mcp-server — Idea & Design
 
-The deep-time counterpart to `gbif` — fossil biodiversity over the [Paleobiology Database](https://paleobiodb.org) (PBDB), a community-curated record of where and when life existed across ~540 million years. Fossil occurrences filtered by clade, geologic interval, and geography; taxon fossil ranges (first/last appearance); diversity-through-time curves; and the geologic time scale itself. Keyless, CC BY.
+The deep-time counterpart to `gbif` — fossil biodiversity over the [Paleobiology Database](https://paleobiodb.org) (PBDB), a community-curated record of where and when life existed across ~540 million years. Fossil occurrences filtered by clade, geologic interval, and geography; taxon fossil ranges (first/last appearance); diversity-through-time curves; and the geologic time scale itself. Keyless, CC0 1.0.
 
 The fleet covers living biodiversity (`gbif`), genomes (`ensembl`), and a future fossil gap right here. `gbif` answers "where does this species live *now*"; this answers "where and *when* did this clade live, and when did it go extinct." The pairing is the headline cross-domain story: modern + fossil occurrences of one lineage across the whole of time.
 

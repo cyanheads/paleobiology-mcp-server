@@ -16,7 +16,8 @@
 
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { initIntervalIndex } from '@/services/intervals/interval-index.js';
 import type { DiversityBin, DiversityFilter } from '@/services/pbdb/types.js';
 import { expectMcpError } from '../helpers/expect-error.js';
 
@@ -66,8 +67,28 @@ const triassicBin: DiversityBin = {
 };
 
 describe('paleobiology_get_diversity', () => {
+  beforeAll(initIntervalIndex);
+
   beforeEach(() => {
     getDiversity.mockReset();
+  });
+
+  it('names preservation and identification quality alongside the binning rule', async () => {
+    getDiversity.mockResolvedValue({ bins: [cretaceousBin] });
+    const result = await runToolContract(getDiversityTool, {
+      base_name: 'Dinosauria',
+      preservation: ['regular', 'ichno'],
+      id_quality: 'genus_certain',
+      timerule: 'overlap',
+    });
+    for (const part of [
+      'timerule=overlap',
+      'preservation=regular,ichno',
+      'id_quality=genus_certain',
+    ]) {
+      expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(part) });
+      expect(renderText(result.content)).toContain(part);
+    }
   });
 
   it('characterizes sampled turnover without changing the counts', async () => {
@@ -78,6 +99,134 @@ describe('paleobiology_get_diversity', () => {
       ctx,
     );
     expect(result.bins[0]).toMatchObject({ originations: 1276, extinctions: 1328 });
+  });
+
+  it('keeps PBDB coverage and turnover edges even when the time window spans more bins', async () => {
+    getDiversity.mockResolvedValue({
+      bins: [jurassicBin],
+      summary: { n_occs: 1250, bin_total: 1200, imprecise_time: 50 },
+    });
+    const result = await runToolContract(getDiversityTool, {
+      base_name: 'Dinosauria',
+      max_ma: 240,
+      min_ma: 70,
+    });
+    expect(result.structuredContent).toMatchObject({
+      bins: [jurassicBin],
+      summary: { n_occs: 1250, bin_total: 1200, imprecise_time: 50 },
+      notice: expect.stringContaining('oldest returned bin (Jurassic)'),
+    });
+    expect(renderText(result.content)).toContain('**imprecise_time:** 50');
+    expect(renderText(result.content)).toContain('youngest returned bin (Jurassic)');
+  });
+
+  it.each(['major', 'contain', 'overlap'])(
+    'names both cut ages without attributing every exclusion to them (%s)',
+    async (timerule) => {
+      const frasnian = {
+        interval: 'Frasnian',
+        max_ma: 382.31,
+        min_ma: 372.15,
+        sampled_in_bin: 225,
+        implied: 2,
+        originations: 225,
+        extinctions: 225,
+        range_through: 0,
+        n_occurrences: 4547,
+      };
+      getDiversity.mockResolvedValue({
+        bins: [frasnian],
+        warnings: ['locality was not recognized'],
+      });
+      const result = await runToolContract(getDiversityTool, {
+        base_name: 'Brachiopoda',
+        max_ma: 387.7,
+        min_ma: 358.9,
+        resolution: 'age',
+        timerule,
+      });
+      expect(result.structuredContent).toMatchObject({ bins: [frasnian], totalCount: 1 });
+      expect(result.structuredContent).not.toHaveProperty('summary');
+      for (const surface of [
+        (result.structuredContent as { notice: string }).notice,
+        renderText(result.content),
+      ]) {
+        expect(surface).toContain('Givetian (387.95–382.31 Ma)');
+        expect(surface).toContain('Famennian (372.15–358.86 Ma)');
+        expect(surface).toContain('max_ma=387.95');
+        expect(surface).toContain('min_ma=358.86');
+        expect(surface).toContain('imprecise_time');
+        expect(surface).toContain('locality was not recognized');
+        expect(surface).toContain('oldest returned bin (Frasnian)');
+        expect(surface).toContain(`timerule=${timerule}`);
+      }
+    },
+  );
+
+  it('reports one cut for two edges inside the Devonian and offers an age curve', async () => {
+    getDiversity.mockResolvedValue({ bins: [] });
+    const result = await runToolContract(getDiversityTool, {
+      base_name: 'Brachiopoda',
+      interval: 'Frasnian',
+      resolution: 'period',
+    });
+    for (const surface of [
+      (result.structuredContent as { notice: string }).notice,
+      renderText(result.content),
+    ]) {
+      expect(surface.match(/Devonian \(419\.62–358\.86 Ma\)/g)).toHaveLength(1);
+      expect(surface).toContain('resolution: "age"');
+      expect(surface).toContain('replace interval');
+      expect(surface).toContain('max_ma=419.62');
+      expect(surface).toContain('min_ma=358.86');
+      expect(surface).toContain('recent=false');
+    }
+  });
+
+  it.each(['Givetian-Famennian', 'Famennian, Givetian'])(
+    'expands the continuous named span %s without using superseded ages',
+    async (interval) => {
+      getDiversity.mockResolvedValue({ bins: [] });
+      const result = await runToolContract(getDiversityTool, {
+        base_name: 'Brachiopoda',
+        interval,
+        max_ma: 10,
+        min_ma: 5,
+        resolution: 'epoch',
+      });
+      for (const surface of [
+        (result.structuredContent as { notice: string }).notice,
+        renderText(result.content),
+      ]) {
+        expect(surface).toContain('Middle Devonian (393.47–382.31 Ma)');
+        expect(surface).toContain('max_ma=393.47');
+        expect(surface).toContain('min_ma=358.86');
+        expect(surface).toContain('interval takes precedence');
+        expect(surface).not.toMatch(/Late Devonian|Miocene|Pliocene/);
+      }
+    },
+  );
+
+  it.each([
+    { max_ma: 387.95, min_ma: 358.86 },
+    { interval: 'Rancholabrean', max_ma: 387.7 },
+    { interval: 'Frasnian,Rancholabrean' },
+    { interval: 'Unresolved' },
+    {},
+  ])('avoids cut inference for aligned, unresolved and absent windows (%j)', async (window) => {
+    getDiversity.mockResolvedValue({ bins: [] });
+    const result = await runToolContract(getDiversityTool, {
+      base_name: 'Brachiopoda',
+      resolution: 'age',
+      ...window,
+    });
+    expect(result.isError).toBeFalsy();
+    for (const surface of [
+      (result.structuredContent as { notice: string }).notice,
+      renderText(result.content),
+    ]) {
+      expect(surface).not.toMatch(/partial bins|Givetian|Famennian|imprecise_time/);
+    }
   });
 
   it('passes lithology unchanged and keeps ignored-filter guidance on both surfaces', async () => {

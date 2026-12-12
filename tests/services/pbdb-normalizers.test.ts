@@ -35,6 +35,31 @@ import type {
 import { REFS_FIXTURE } from '../helpers/pbdb-refs.js';
 
 describe('normalizeOccurrence', () => {
+  it('preserves numeric zero as text without inferring a unit', () => {
+    expect(
+      normalizeOccurrence({ occurrence_no: '1', abund_value: 0, abund_unit: '' }),
+    ).toStrictEqual({
+      occurrence_no: 1,
+      abund_value: '0',
+    });
+    expect(normalizeOccurrence({ occurrence_no: '2', abund_value: '' })).toStrictEqual({
+      occurrence_no: 2,
+    });
+  });
+
+  it.each([
+    { abund_value: '25', abund_unit: '%-specimens' },
+    { abund_value: 'dominant', abund_unit: 'category' },
+    { abund_value: '30.30', abund_unit: '%-volume' },
+    { abund_value: '0' },
+    { abund_unit: 'individuals' },
+  ])('preserves sparse abundance strings %j', (fields) => {
+    expect(normalizeOccurrence({ occurrence_no: '3472', ...fields })).toStrictEqual({
+      occurrence_no: 3472,
+      ...fields,
+    });
+  });
+
   it('normalizes a full record, coercing string numbers and both coordinate systems', () => {
     const raw: PbdbOccurrenceRecord = {
       occurrence_no: '139292',
@@ -98,6 +123,8 @@ describe('normalizeOccurrence', () => {
     expect(o).not.toHaveProperty('formation');
     expect(o).not.toHaveProperty('lng');
     expect(o).not.toHaveProperty('classification');
+    expect(o).not.toHaveProperty('abund_value');
+    expect(o).not.toHaveProperty('abund_unit');
   });
 });
 

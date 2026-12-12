@@ -78,12 +78,12 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_search_occurrences: {
     base_name: {
       description:
-        'Clade-inclusive taxon filter — this taxon and all descendants, e.g. "Dinosauria". Supply at most one of base_name, base_id, taxon_name, and match_name.',
+        'Clade-inclusive taxon filter — this taxon and all descendants, e.g. "Dinosauria". PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply at most one of base_name, base_id, taxon_name, and match_name.',
       type: 'string',
     },
     taxon_name: {
       description:
-        'Taxonomic name filter including synonyms, without expanding to descendants. Accepts comma-separated names and wildcards; PBDB uses the most frequent name when a pattern matches several. Supply at most one of base_name, base_id, taxon_name, and match_name.',
+        'Taxonomic name filter including synonyms, without expanding to descendants. Accepts comma-separated names and wildcards. PBDB can combine homonyms. Qualify the name to narrow the match, e.g. "Plantae:Ficus". Supply at most one of base_name, base_id, taxon_name, and match_name.',
       type: 'string',
     },
     match_name: {
@@ -117,7 +117,7 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_search_collections: {
     base_name: {
       description:
-        'Clade-inclusive taxon filter — localities yielding this taxon or its descendants, e.g. "Dinosauria". Supply this or base_id, never both.',
+        'Clade-inclusive taxon filter — localities yielding this taxon or its descendants, e.g. "Dinosauria". PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id, never both.',
       type: 'string',
     },
     interval: {
@@ -144,12 +144,12 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_get_diversity: {
     base_name: {
       description:
-        'Clade-inclusive taxon to count, e.g. "Dinosauria" or "Ammonoidea" — this taxon and all descendants. Supply this or base_id (exactly one is required, never both).',
+        'Clade-inclusive taxon to count, e.g. "Dinosauria" or "Ammonoidea" — this taxon and all descendants. PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id (exactly one is required, never both).',
       type: 'string',
     },
     interval: {
       description:
-        'Named geologic interval bounding the span, e.g. "Mesozoic". Takes precedence over max_ma and min_ma.',
+        'Named geologic interval bounding the span, e.g. "Mesozoic". Commas or dashes span the oldest through youngest named intervals. Takes precedence over max_ma and min_ma.',
       type: 'string',
     },
     lithology: {
@@ -165,7 +165,8 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
     },
     resolution: {
       default: 'period',
-      description: 'Bin resolution: "period" (default, coarse), "epoch", or "age" (finest).',
+      description:
+        'Bin resolution: "period" (default, coarse), "epoch", or "age" (finest). PBDB omits partial bins. Choose a resolution that fits inside the requested span.',
       type: 'string',
       enum: ['period', 'epoch', 'age'],
     },
@@ -173,7 +174,7 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_get_taxon: {
     name: {
       description:
-        'Taxon name to resolve, e.g. "Tyrannosaurus" or "Ammonoidea". Provide this or taxon_no.',
+        'Taxon name to resolve, e.g. "Tyrannosaurus". Unqualified literal names also check for homonyms. Qualify a name to narrow the match, e.g. "Plantae:Ficus". Provide this or taxon_no.',
       type: 'string',
     },
   },
@@ -193,6 +194,26 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
 };
 
 describe('tools/list input schemas of the wrapped fields', () => {
+  it.each([searchOccurrencesTool, searchCollectionsTool, getDiversityTool])(
+    '$name advertises the same selection choices and treats blank strings as omitted',
+    (tool) => {
+      expect(advertised(tool.input)).toMatchObject({
+        properties: {
+          timerule: { type: 'string', enum: ['contain', 'major', 'overlap'] },
+          id_quality: { type: 'string', enum: ['certain', 'genus_certain', 'uncertain', 'new'] },
+          preservation: {
+            type: 'array',
+            minItems: 1,
+            items: { enum: ['regular', 'form', 'ichno'] },
+          },
+        },
+      });
+      const input = tool.input.parse({ timerule: ' ', id_quality: '' });
+      expect(input.timerule).toBeUndefined();
+      expect(input.id_quality).toBeUndefined();
+    },
+  );
+
   it.each([
     searchOccurrencesTool,
     searchCollectionsTool,

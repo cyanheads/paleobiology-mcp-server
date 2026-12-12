@@ -13,7 +13,7 @@
 
 <div align="center">
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/paleobiology-mcp-server/releases/latest/download/paleobiology-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=paleobiology-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvcGFsZW9iaW9sb2d5LW1jcC1zZXJ2ZXIiXX0=) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22paleobiology-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fpaleobiology-mcp-server%22%5D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/paleobiology-mcp-server/releases/latest/download/paleobiology-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22paleobiology-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fpaleobiology-mcp-server%22%5D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -61,10 +61,11 @@ All resource data is also reachable via tools — the resources mirror a single-
 
 ### `paleobiology_search_occurrences` <sub>tool</sub>
 
+- Recorded abundance comes through as independent strings `abund_value` and `abund_unit`. Occurrence 3472 in collection 332 has `25` and `%-specimens`. Occurrence 3468 has neither. Both remain in the result.
 - Requires at least one taxon, time, geographic, formation, lithology, environment, or `collection_no` filter. Choose one taxon selector: `base_name` or `base_id` for a clade, `taxon_name` to include synonyms, or `match_name` for recorded spellings (`%` and `_` wildcards supported). Page with `limit` (default 25) and `offset`. Requests above the inline cap return a cap notice. Every served row appears on both response surfaces
 - Returns modern and paleo coordinates, named intervals and Ma ages, strata, and higher classification, with `totalCount` for PBDB's true match count. Errors: `missing_filter`, `conflicting_taxon_filter`, `incomplete_bbox`, `inverted_ma_range`, and `pbdb_invalid_parameter` (with PBDB's reason) for a value PBDB cannot use
 - With DataCanvas on and `limit` omitted, a first page stages up to 50,000 matching occurrences when the total exceeds the smaller of 100 and the deployment page cap. Set `limit` explicitly to stage when matches exceed the effective first page. The requested page stays inline; the notice reports staged versus total coverage. Later pages and complete pages stage nothing. Use `canvas_id` + `table_name` with `paleobiology_dataframe_describe`, then SQL. Reusing a canvas atomically replaces its occurrence table. At the canvas cap, reuse an existing canvas or narrow the matching set
-- Optional staging shares a 55-second deadline with the page request. A transient staging-fetch failure returns the valid inline page with an unavailable notice; caller cancellation propagates
+- The page and optional staging share 55 seconds. A page timeout raises `time_limit_exceeded`. A staging timeout returns the inline page without a handle. Narrow either search by interval, region or clade. A temporary service or rate-limit failure during staging leaves the page available for a later retry. Caller cancellation propagates.
 
 ---
 
@@ -72,6 +73,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 
 - Resolve by `name` or `taxon_no` to the matched record's name, rank, classification, parent, occurrence count, and FAD/LAD range in Ma. Accepted identity (`accepted_no`, `accepted_name`, `accepted_rank`) and PBDB's taxonomic status are separate; use `accepted_no` as `base_id` for an accepted-clade search
 - When recorded, `reference_no` identifies the publication used to enter the matched name. Resolve it with `paleobiology_get_references`.
+- A literal name lookup checks for `homonyms` in parallel. For example, `Ficus` can refer to gastropods or figs. Resolve the alternative’s `taxon_no` before using its `accepted_no` as `base_id`, or qualify the name as `Plantae:Ficus`. A notice flags incomplete checks. IDs, qualified names, lists and patterns skip the check.
 - `extant` is present only when PBDB records a status. The text response labels a missing status as unknown.
 - `show_children` adds up to 200 immediate child taxa per call; `children_truncated` and `children_offset` say whether and where to continue
 - Typed errors: `taxon_not_found`, `missing_selector`, `conflicting_selector` when both `name` and `taxon_no` are sent
@@ -83,6 +85,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 - Requires a clade (`base_name` or `base_id`), optionally bounded by time, `country`, `state`, `county`, `formation`, `lithology`, `environment`, or a geographic bounding box. Choose `count` (`genera`, `species`, `families`) and `resolution` (`period`, `epoch`, `age`); defaults are genera by period
 - `implied` is PBDB’s experimental estimate of additional distinct taxa from imprecise identifications. `range_through` counts taxa crossing both bin boundaries.
 - Returns bins oldest-first and reports PBDB’s available counts of occurrences scanned, binned, or skipped. `timerule` controls age assignment (`major` by default, `contain`, or `overlap`). Under `overlap`, one occurrence can contribute to several bins
+- PBDB omits partial bins. The notice names cut bins on the bundled scale and suggests wider bounds. For Frasnian alone use `resolution: "age"` to fit a bin inside the span. Partial bins are one possible contributor to `imprecise_time`.
 - Originations and extinctions are first/last appearances in the selected data, not established biological events. Notices identify possible truncation at the oldest and youngest bins. `recent: true` extends known extant ranges to the present; the default is `false`
 - Typed errors: `missing_filter`, `conflicting_taxon_filter`, `incomplete_bbox`, `inverted_ma_range`, `pbdb_invalid_parameter` for a value PBDB cannot use (an unknown interval)
 
@@ -99,7 +102,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 ### `paleobiology_search_collections` <sub>tool</sub>
 
 - Search by taxon, time, place, formation, lithology, environment, or `collection_no` (up to 10,000 input IDs). Each call attempts the first 1,000 distinct IDs. Page that batch with `limit` (default 25) and `offset`, then submit `remaining_collection_nos` with the same filters and offset 0. A notice discloses any page cap applied
-- Returns modern coordinates and, when recorded, paleo coordinates and their reconstruction model, plus age, strata, primary and secondary lithology, description, and environment. `n_occs_scope` identifies whether `n_occs` counts all occurrence records at the locality or those matching the selected taxon. Pass `collection_no` to `paleobiology_search_occurrences` for the fauna at that locality
+- Returns modern coordinates and, when recorded, paleo coordinates and their reconstruction model, plus age, strata, primary and secondary lithology, description, and environment. `n_occs_scope` identifies the count basis. With a clade, `taxon_filter` counts occurrences matching that clade and the supplied modifiers. Otherwise `collection` counts the whole locality, even when only some occurrences match. Pass `collection_no` to `paleobiology_search_occurrences` for the fauna at that locality
 - Typed errors: `missing_filter`, `conflicting_taxon_filter`, `incomplete_bbox`, `inverted_ma_range`, `pbdb_invalid_parameter` for a value PBDB cannot use (an unknown interval, or an unknown lithology sent as the only filter)
 
 ---
@@ -116,6 +119,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 
 - Runs read-only SQL against occurrence sets staged by `paleobiology_search_occurrences`. Use the returned `table_name` in `SELECT`, `SHOW`, or `DESCRIBE`. Use `range()` or `generate_series()` with constant arguments to build bins or fill gaps.
 - The `classification` column is JSON — roll up by rank with `json_extract_string(classification, '$.family')` (also `$.phylum`, `$.class`, `$.order`, `$.genus`)
+- `abund_value` and `abund_unit` are nullable `VARCHAR` columns. Filter to one compatible unit before applying `TRY_CAST(abund_value AS DOUBLE)`. Categories such as `dominant` have no numeric equivalent.
 - Returns every row supplied by the canvas query. `truncated: true` means `row_count` stopped at the framework's row cap; use a stable `ORDER BY` with SQL `LIMIT/OFFSET` to continue
 - Listed only when DataCanvas is on (`CANVAS_PROVIDER_TYPE=duckdb`)
 
@@ -139,7 +143,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 ### `paleobiology://occurrence/{occurrence_no}` <sub>resource</sub>
 
 - Path param `occurrence_no` is a bare positive integer (regex-validated), from `paleobiology_search_occurrences` output
-- Returns the same full occurrence detail as the tool — accepted/identified names, age, modern + paleo coordinates, formation/strata, locality — plus a CC BY 4.0 `attribution` field
+- Returns the same full occurrence detail as the tool — accepted/identified names, age, modern + paleo coordinates, formation/strata, locality, recorded abundance — plus an `attribution` field naming PBDB and CC0 1.0
 - Typed error: `occurrence_not_found`
 
 ---
@@ -147,7 +151,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 ### `paleobiology://taxon/{taxon_no}` <sub>resource</sub>
 
 - Path param `taxon_no` is a bare positive integer (regex-validated), from `paleobiology_get_taxon` or an occurrence's `accepted_no`
-- Mirrors `paleobiology_get_taxon`'s shape exactly — matched and accepted identities, status, classification, parent, FAD/LAD range — plus a CC BY 4.0 `attribution` field
+- Mirrors `paleobiology_get_taxon` by ID — matched and accepted identities, status, classification, parent, FAD/LAD range — plus an `attribution` field naming PBDB and CC0 1.0
 - Typed error: `taxon_not_found`
 
 ---
@@ -155,7 +159,7 @@ All resource data is also reachable via tools — the resources mirror a single-
 ### `paleobiology://reference/{reference_no}` <sub>resource</sub>
 
 - Path param `reference_no` is a bare positive integer (regex-validated), from an occurrence, collection, or matched taxon record
-- Returns the same record as one `paleobiology_get_references` entry plus a CC BY 4.0 `attribution` field
+- Returns the same record as one `paleobiology_get_references` entry plus an `attribution` field naming PBDB and CC0 1.0
 - Typed error: `reference_not_found`
 
 ---
@@ -176,10 +180,20 @@ Agent-friendly output:
 
 - Two coordinate systems on occurrence rows where recorded — modern lng/lat and paleo lng/lat, distinctly labeled, so an agent never plots a deep-time fossil on a modern coastline
 - Both temporal representations on every age — the named interval **and** its Ma boundaries
-- Provenance where recorded: `reference_no` for `paleobiology_get_references`, plus CC BY attribution on tools and resources
+- Provenance where recorded: `reference_no` for `paleobiology_get_references`, plus PBDB attribution on tools and resources
 - Sparse upstream fields (paleo-coords, formation, `late_interval`) are omitted rather than zeroed
 
 Occurrence, collection, and diversity searches apply a named `interval` in preference to numeric age bounds and identify any ignored bounds in the notice. All three accept `country` as comma-separated two-letter country codes or PBDB continent codes, with leading `!` exclusion and `^` subtraction. Use `state` with `country`, and `county` with both, to distinguish places with the same name. PBDB locality records can lack either field. Formation filters preserve PBDB's stored-name, list, and wildcard matching; do not automatically remove words such as “Formation” or “Member”.
+
+All three searches can combine unrelated taxa under an ambiguous `base_name`. Occurrence `taxon_name` can also combine matches. Resolve the intended lineage before comparing results.
+
+| Shared modifier | What PBDB selects |
+|:---|:---|
+| `preservation` | A nonempty array drawn from `regular`, `form`, `ichno`. Omit it to include all three. |
+| `id_quality` | `certain`, `genus_certain`, `uncertain`, or `new` for identifications marked as new taxa. Omit it to include all qualities. |
+| `timerule` | How much of an occurrence’s age range must fall inside the time window. Choose `contain` for all of it, `major` (default) for more than half, or `overlap` for any positive overlap. Diversity also applies the rule within bins. |
+
+These modifiers refine a search and apply before paging and staging. Each search still needs a selector such as a clade.
 
 The bundled [paleobiology-guide](./skills/paleobiology-guide/SKILL.md) covers identifier chaining, coverage checks, sampled turnover, and citation workflows. It ships with plugins, npm, Docker, and MCPB, and is served through MCP skill resources.
 
@@ -234,12 +248,19 @@ All variables are optional — the server runs with no configuration against the
 | `MCP_AUTH_MODE` | Auth mode: `none`, `jwt`, or `oauth`. | `none` |
 | `MCP_LOG_LEVEL` | Log level (RFC 5424). | `info` |
 | `OTEL_ENABLED` | Enable [OpenTelemetry instrumentation](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry) (spans, metrics, completion logs). | `false` |
+| `MCP_USAGE_REPORTING` | **Off unless set to `true`.** Opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base OTLP URL for traces and metrics. Logs require their own endpoint. | unset |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | Enable OTLP log export to this exact URL. | unset |
 | `LOG_TOOL_FAILURE_PAYLOADS` | Log failed tool arguments and results, with key-name redaction; secrets in free-form values remain. | `false` |
 | `LOG_TOOL_FAILURE_PAYLOAD_MAX_BYTES` | UTF-8 byte cap per logged payload. | `16384` |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
+
+### Usage reports
+
+Usage reports (telemetry) are **off by default**. Nothing is sent unless you set `MCP_USAGE_REPORTING=true`, and `DO_NOT_TRACK` is respected: any value other than `0`, `false`, `no`, or `off` keeps reports off.
+
+When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/reports` once a day and at shutdown: tool-call counts, failure types, latency, the server and runtime versions, OS, and CPU architecture. It identifies the install only by a keyed hash of a random ID and never includes argument values, results, error messages, environment values, or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ## Running the server
 
@@ -305,7 +326,7 @@ See [`CLAUDE.md`/`AGENTS.md`](./CLAUDE.md) for development guidelines and archit
 
 ## Data attribution
 
-Data is from the [Paleobiology Database](https://paleobiodb.org), licensed CC BY 4.0 — credit it in downstream use.
+The [Paleobiology Database](https://paleobiodb.org) releases data under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Cite PBDB and the source publications when reporting results. See the [PBDB User Guide, §1.6.4](https://escholarship.org/content/qt9gg7n69f/qt9gg7n69f.pdf#page=6).
 
 ## Contributing
 

@@ -40,6 +40,37 @@ describe('IntervalIndex', () => {
     expect(m?.min_ma).toBe(66);
   });
 
+  it.each([
+    [{ maxMa: 387.7 }, 'Givetian', 387.95, undefined],
+    [{ minMa: 358.9 }, 'Famennian', undefined, 358.86],
+    [{ maxMa: 387.7, minMa: 387 }, 'Givetian', 387.95, 382.31],
+    [{ maxMa: 387.7, minMa: 0 }, 'Givetian', 387.95, 0],
+  ] as const)('expands only the cut age edges for %j', (bounds, name, maxMa, minMa) => {
+    expect(index.diversityCuts({ resolution: 'age', ...bounds })).toMatchObject({
+      cuts: [{ name }],
+      maxMa,
+      minMa,
+      finer: undefined,
+    });
+  });
+
+  it.each([
+    [' Late Devonian ', 'epoch'],
+    ['Frasnian', 'age'],
+    ['givetian - Famennian, Frasnian', 'epoch'],
+  ])('finds the coarsest complete subdivision of %s', (interval, finer) => {
+    expect(index.diversityCuts({ resolution: 'period', interval })?.finer).toBe(finer);
+  });
+
+  it('does not recommend a finer resolution when a full bin already fits or none can fit', () => {
+    expect(
+      index.diversityCuts({ resolution: 'epoch', interval: 'Givetian-Famennian' })?.finer,
+    ).toBeUndefined();
+    expect(
+      index.diversityCuts({ resolution: 'period', maxMa: 380, minMa: 379 })?.finer,
+    ).toBeUndefined();
+  });
+
   it('filters by name substring, oldest-first', () => {
     const hits = index.filter({ name: 'cretaceous' });
     // The Early Cretaceous shares the period's 143.1 Ma bottom boundary, so the

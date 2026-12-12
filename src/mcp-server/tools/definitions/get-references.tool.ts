@@ -105,7 +105,9 @@ export const getReferencesTool = tool('paleobiology_get_references', {
       .describe(
         'Guidance when some ids had no PBDB reference, or when more ids remain than one call resolves.',
       ),
-    attribution: z.string().describe('CC-BY data attribution for the Paleobiology Database.'),
+    attribution: z
+      .string()
+      .describe('Data source and license reported by the Paleobiology Database.'),
   },
   enrichmentTrailer: {
     attribution: { label: 'Source' },

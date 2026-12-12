@@ -14,7 +14,7 @@ export const referenceResource = resource('paleobiology://reference/{reference_n
   name: 'Bibliographic reference',
   title: 'paleobiology-mcp-server: bibliographic reference',
   description:
-    'Read one bibliographic reference by its integer reference_no from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections. Returns the formatted citation, authors, year, title, publication, volume, pages, and DOI, plus an attribution field carrying the CC BY 4.0 source credit.',
+    'Read one bibliographic reference by its integer reference_no from paleobiology_get_taxon, paleobiology_search_occurrences or paleobiology_search_collections. Returns the formatted citation, authors, year, title, publication, volume, pages, and DOI, plus an attribution field with the data source and license.',
   mimeType: 'application/json',
   params: z.object({
     reference_no: z
@@ -43,7 +43,7 @@ export const referenceResource = resource('paleobiology://reference/{reference_n
         ...ctx.recoveryFor('reference_not_found'),
       });
     }
-    // Resources have no enrichment trailer, so the CC BY credit rides as a payload field.
+    // Resources have no enrichment trailer, so the PBDB credit rides as a payload field.
     return { ...reference, attribution: PBDB_ATTRIBUTION };
   },
 });

@@ -39,6 +39,13 @@ it.each([undefined, 'txn:1', 'ref:9007199254740993'])(
     const resource = await readTaxon(1);
     expect(resource).toMatchObject({ taxon_no: 1, accepted_no: 1 });
     expect(resource).not.toHaveProperty('reference_no');
+    expect(resource).not.toHaveProperty('homonyms');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [input] of fetchMock.mock.calls) {
+      const url = new URL(String(input));
+      expect(url.pathname).toMatch(/\/taxa\/single\.json$/);
+      expect(url.searchParams.get('id')).toBe('txn:1');
+    }
   },
 );
 
@@ -58,6 +65,8 @@ it('gives the taxon recovery hint when PBDB has no record', async () => {
 it('keeps each name-entry reference attached to its own taxon record', async () => {
   fetchMock.mockImplementation(async (input) => {
     const url = new URL(String(input));
+    if (url.searchParams.has('match_name'))
+      return Response.json({ records: [{ oid: 'txn:38614', nam: 'Aublysodon', rnk: 5 }] });
     if (url.pathname.endsWith('/list.json')) {
       return Response.json({
         records: [{ oid: 'txn:57588', nam: 'Ornithomimus grandis', rnk: 3, rid: 'ref:77927' }],
@@ -90,6 +99,7 @@ it('keeps each name-entry reference attached to its own taxon record', async () 
       children: [{ taxon_no: 57588 }],
     });
     expect(result.structuredContent).not.toHaveProperty('children.0.reference_no');
+    expect(result.structuredContent).not.toHaveProperty('homonyms');
     expect(textOf(result)).toContain('**reference_no:** 67912');
     expect(textOf(result)).not.toContain('77927');
   }

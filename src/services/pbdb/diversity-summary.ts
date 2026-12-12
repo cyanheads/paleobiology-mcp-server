@@ -18,7 +18,9 @@ export const DiversitySummarySchema = z
       .int()
       .nonnegative()
       .optional()
-      .describe('Occurrences skipped because their ages were too imprecise.'),
+      .describe(
+        'Occurrences excluded by time binning, including imprecise ages and partial bins cut by the requested span.',
+      ),
     imprecise_taxon: z
       .number()
       .int()

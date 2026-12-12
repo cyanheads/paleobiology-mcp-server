@@ -66,7 +66,12 @@ import {
   notFound,
   serviceUnavailable,
 } from '@cyanheads/mcp-ts-core/errors';
-import { fetchWithTimeout, requestContextService, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import {
+  fetchWithTimeout,
+  type RetryOptions,
+  requestContextService,
+  withRetry,
+} from '@cyanheads/mcp-ts-core/utils';
 import { Tokenizer } from 'htmlparser2';
 import { getServerConfig } from '../../config/server-config.js';
 import { DiversitySummarySchema } from './diversity-summary.js';
@@ -82,6 +87,7 @@ import type {
   Occurrence,
   OccurrenceFilter,
   OccurrenceSearch,
+  OccurrenceSelection,
   PbdbCollectionRecord,
   PbdbDiversityRecord,
   PbdbIntervalRecord,
@@ -97,18 +103,27 @@ import type {
   ReferenceName,
   Taxon,
   TaxonClassification,
+  TaxonHomonym,
   TaxonLookup,
   TaxonStub,
 } from './types.js';
 
 /** PBDB `show` blocks per endpoint, grounded against the live API. */
 const SHOW_BLOCKS = {
-  occurrences: 'coords,loc,strat,class,paleoloc',
+  occurrences: 'coords,loc,strat,class,paleoloc,abund',
   taxa: 'class,app,size,parent',
   collections: 'loc,strat,lith,env,time,paleoloc',
 } as const;
 
 type CountedList = 'occs/list' | 'colls/list';
+
+type RequestOptions = Pick<RetryOptions, 'deadlineMs' | 'maxRetries' | 'signal'> & {
+  expectedStatuses?: number[];
+};
+
+// Leave room for shaping and transport inside a 60 s client deadline.
+const TAXON_DEADLINE_MS = 55_000;
+const HOMONYM_DEADLINE_MS = 1_500;
 
 const EnvelopeSchema = z.object({
   errors: z.array(z.string()).optional(),
@@ -148,6 +163,30 @@ function baseIdParam(baseId: number | undefined): string | undefined {
   return baseId != null ? `txn:${baseId}` : undefined;
 }
 
+/** Keep occurrence pages, whole-set staging, localities and diversity on the same selection. */
+function selectionParams(filter: OccurrenceSelection) {
+  return {
+    base_name: filter.baseName,
+    base_id: baseIdParam(filter.baseId),
+    cc: filter.country,
+    state: filter.state,
+    county: filter.county,
+    formation: filter.formation,
+    lithology: filter.lithology,
+    interval: filter.interval,
+    max_ma: filter.maxMa,
+    min_ma: filter.minMa,
+    timerule: filter.timerule,
+    pres: filter.preservation?.join(','),
+    idqual: filter.idQuality,
+    lngmin: filter.lngmin,
+    lngmax: filter.lngmax,
+    latmin: filter.latmin,
+    latmax: filter.latmax,
+    envtype: filter.environment ? envtypeFor(filter.environment) : undefined,
+  };
+}
+
 /** Map the agent-facing resolution enum to PBDB `time_reso` values. */
 function timeResoFor(resolution: DiversityFilter['resolution']): string {
   return resolution === 'age' ? 'stage' : resolution;
@@ -167,8 +206,8 @@ function intId(v: string | number | undefined): number | undefined {
 
 /** Build a classification object from the `class` block, dropping absent levels. */
 function classificationOf(r: {
-  phylum?: string;
-  class?: string;
+  phylum?: string | undefined;
+  class?: string | undefined;
   order?: string;
   family?: string;
   genus?: string;
@@ -216,14 +255,14 @@ export class PbdbService {
     params: Record<string, string | number | undefined>,
     ctx: Context,
     operation: string,
-    expectedStatuses?: number[],
+    options?: RequestOptions,
   ): Promise<PbdbResponse<T>>;
   private get<T>(
     path: string,
     params: Record<string, string | number | undefined>,
     ctx: Context,
     operation: string,
-    expectedStatuses: number[] = [],
+    { expectedStatuses = [], ...retry }: RequestOptions = {},
   ): Promise<PbdbResponse<T>> {
     const url = new URL(`${this.baseUrl}/${path}.json`);
     url.searchParams.set('vocab', 'pbdb');
@@ -241,11 +280,11 @@ export class PbdbService {
     });
 
     return withRetry(
-      async () => {
+      async ({ signal, remainingMs }) => {
         let response: Response;
         try {
-          response = await fetchWithTimeout(url, this.timeoutMs, reqCtx, {
-            signal: ctx.signal,
+          response = await fetchWithTimeout(url, Math.min(this.timeoutMs, remainingMs), reqCtx, {
+            signal,
             expectedStatuses,
           });
         } catch (err) {
@@ -264,6 +303,7 @@ export class PbdbService {
         context: reqCtx,
         baseDelayMs: 1500, // PBDB is a research DB; degraded-upstream backoff
         signal: ctx.signal,
+        ...retry,
       },
     );
   }
@@ -362,24 +402,10 @@ export class PbdbService {
       show: SHOW_BLOCKS.occurrences,
       limit,
       offset,
-      base_name: filter.baseName,
-      base_id: baseIdParam(filter.baseId),
+      ...selectionParams(filter),
       taxon_name: filter.taxonName,
       match_name: filter.matchName,
       coll_id: filter.collectionNo,
-      cc: filter.country,
-      state: filter.state,
-      county: filter.county,
-      formation: filter.formation,
-      lithology: filter.lithology,
-      interval: filter.interval,
-      max_ma: filter.maxMa,
-      min_ma: filter.minMa,
-      lngmin: filter.lngmin,
-      lngmax: filter.lngmax,
-      latmin: filter.latmin,
-      latmax: filter.latmax,
-      envtype: filter.environment ? envtypeFor(filter.environment) : undefined,
     };
     const { records, meta } = await this.get<PbdbOccurrenceRecord>(
       'occs/list',
@@ -398,7 +424,7 @@ export class PbdbService {
       ctx,
       'getOccurrence',
       // An unknown occurrence_no is an ordinary empty result, not a fault.
-      [404],
+      { expectedStatuses: [404] },
     );
     const rec = records[0];
     if (!rec) {
@@ -418,6 +444,45 @@ export class PbdbService {
    * `args.childrenOffset`), with `children_truncated` set when more remain.
    */
   async getTaxon(args: TaxonLookup, ctx: Context): Promise<Taxon> {
+    const primary = this.getTaxonRecord(args, ctx);
+    // A pattern, list, exclusion, or qualified name can match unrelated spellings.
+    if (!args.name || !/^\p{L}[\p{L} -]*$/u.test(args.name.trim())) return primary;
+
+    const stop = new AbortController();
+    try {
+      const [taxon, matches] = await Promise.all([
+        primary,
+        this.get<unknown>(
+          'taxa/list',
+          { match_name: args.name, show: 'class,parent', vocab: 'com' },
+          ctx,
+          'getTaxonHomonyms',
+          {
+            signal: AbortSignal.any([ctx.signal, stop.signal]),
+            maxRetries: 0,
+            deadlineMs: HOMONYM_DEADLINE_MS,
+          },
+        ).catch((err: unknown) => {
+          if (
+            ctx.signal.aborted ||
+            !(err instanceof McpError) ||
+            err.code === JsonRpcErrorCode.RequestCancelled
+          )
+            throw err;
+          return null;
+        }),
+      ]);
+      ctx.signal.throwIfAborted();
+      addHomonyms(taxon, matches);
+      return taxon;
+    } finally {
+      // Never wait out a name check after the primary lookup fails.
+      stop.abort();
+    }
+  }
+
+  private async getTaxonRecord(args: TaxonLookup, ctx: Context): Promise<Taxon> {
+    const deadline = Date.now() + TAXON_DEADLINE_MS;
     const idParam = args.taxonNo != null ? `txn:${args.taxonNo}` : undefined;
     const { records } = await this.get<unknown>(
       'taxa/single',
@@ -426,7 +491,7 @@ export class PbdbService {
       'getTaxon',
       // `taxa/single` answers an unknown id or unmatched name with 404 and a name
       // that isn't a valid scientific name with 400 — both ordinary "no match".
-      [400, 404],
+      { expectedStatuses: [400, 404], deadlineMs: TAXON_DEADLINE_MS },
     );
     const rec = records[0];
     if (!rec) {
@@ -459,6 +524,7 @@ export class PbdbService {
         },
         ctx,
         'getTaxonChildren',
+        { deadlineMs: Math.max(0, deadline - Date.now()) },
       );
       const childRecords = rawChildren.map(readCompactTaxon);
       taxon.children = childRecords
@@ -484,26 +550,11 @@ export class PbdbService {
     const { records, meta, summary } = await this.get<PbdbDiversityRecord>(
       'occs/diversity',
       {
-        base_name: filter.baseName,
-        base_id: baseIdParam(filter.baseId),
+        ...selectionParams(filter),
         count: filter.count,
         time_reso: timeResoFor(filter.resolution),
-        timerule: filter.timerule,
         datainfo: 'yes',
         recent: filter.recent ? 'yes' : undefined,
-        cc: filter.country,
-        state: filter.state,
-        county: filter.county,
-        formation: filter.formation,
-        lithology: filter.lithology,
-        envtype: filter.environment ? envtypeFor(filter.environment) : undefined,
-        lngmin: filter.lngmin,
-        lngmax: filter.lngmax,
-        latmin: filter.latmin,
-        latmax: filter.latmax,
-        interval: filter.interval,
-        max_ma: filter.maxMa,
-        min_ma: filter.minMa,
       },
       ctx,
       'getDiversity',
@@ -530,23 +581,9 @@ export class PbdbService {
     const params: Record<string, string | number | undefined> = {
       show: SHOW_BLOCKS.collections,
       coll_id: filter.collectionNos?.join(','),
-      cc: filter.country,
-      state: filter.state,
-      county: filter.county,
+      ...selectionParams(filter),
       limit: cap,
       offset: filter.offset,
-      base_name: filter.baseName,
-      base_id: baseIdParam(filter.baseId),
-      interval: filter.interval,
-      max_ma: filter.maxMa,
-      min_ma: filter.minMa,
-      lngmin: filter.lngmin,
-      lngmax: filter.lngmax,
-      latmin: filter.latmin,
-      latmax: filter.latmax,
-      formation: filter.formation,
-      lithology: filter.lithology,
-      envtype: filter.environment ? envtypeFor(filter.environment) : undefined,
     };
     const { records, meta } = await this.get<PbdbCollectionRecord>(
       'colls/list',
@@ -650,6 +687,8 @@ export class PbdbService {
 export function normalizeOccurrence(r: PbdbOccurrenceRecord): Occurrence {
   const classification = classificationOf(r);
   const o: Occurrence = { occurrence_no: intId(r.occurrence_no) ?? 0 };
+  if (r.abund_value != null && r.abund_value !== '') o.abund_value = String(r.abund_value);
+  if (r.abund_unit) o.abund_unit = r.abund_unit;
   const collectionNo = intId(r.collection_no);
   if (collectionNo != null) o.collection_no = collectionNo;
   if (r.identified_name) o.identified_name = r.identified_name;
@@ -798,6 +837,51 @@ function readCompactTaxon(raw: unknown): PbdbTaxonRecord {
   if (r.tei != null) record.early_interval = r.tei;
   if (r.tli != null) record.late_interval = r.tli;
   return record;
+}
+
+/** Name matches need only their own identity, even when the accepted record differs. */
+const CompactMatchSchema = CompactTaxonSchema.pick({
+  par: true,
+  phl: true,
+  cll: true,
+  noc: true,
+}).extend({
+  oid: CompactTaxonSchema.shape.oid
+    .transform((oid) => Number(oid.slice(4)))
+    .pipe(z.number().int().positive()),
+  nam: CompactTaxonSchema.shape.nam.min(1),
+  rnk: CompactTaxonSchema.shape.rnk.transform(compactRank).pipe(z.string().min(1)),
+});
+
+function addHomonyms(taxon: Taxon, matches: PbdbResponse<unknown> | null): void {
+  if (!matches || matches.meta.warnings?.length) taxon.homonymCheckIncomplete = true;
+  if (!matches) return;
+  const rows = new Map<number, z.infer<typeof CompactMatchSchema>>();
+  for (const raw of matches.records) {
+    const parsed = CompactMatchSchema.safeParse(raw);
+    if (!parsed.success) {
+      taxon.homonymCheckIncomplete = true;
+      continue;
+    }
+    rows.set(parsed.data.oid, parsed.data);
+  }
+  if (!rows.has(taxon.taxon_no)) taxon.homonymCheckIncomplete = true;
+  for (const [id, row] of rows) {
+    if (id === taxon.taxon_no) continue;
+    // A genus and its own subgenus can both match (Ficus and Ficus (Ficus)).
+    // A subgenus under a different genus is a distinct option (Marginifera (Arenaria)).
+    const parent = row.par && Number(row.par.slice(4));
+    if (row.rnk === 'subgenus' && parent && (parent === taxon.taxon_no || rows.has(parent)))
+      continue;
+    const match: TaxonHomonym = { taxon_no: id, name: row.nam, rank: row.rnk };
+    const classification = classificationOf({ phylum: row.phl, class: row.cll });
+    if (classification.phylum) match.phylum = classification.phylum;
+    if (classification.class) match.class = classification.class;
+    const count = num(row.noc);
+    if (count != null) match.occurrence_count = count;
+    taxon.homonyms ??= [];
+    taxon.homonyms.push(match);
+  }
 }
 
 /** Normalize a raw taxon record into a full Taxon (range + classification). */
@@ -1099,6 +1183,8 @@ function unquote(s: string | undefined): string | undefined {
 /** Human-facing label for a sanitized upstream failure, keyed by error code. */
 function upstreamConditionFor(code: JsonRpcErrorCode): string {
   switch (code) {
+    case JsonRpcErrorCode.RequestCancelled:
+      return 'request was cancelled';
     case JsonRpcErrorCode.Timeout:
       return 'timed out';
     case JsonRpcErrorCode.RateLimited:

@@ -11,6 +11,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { oneLine } from '@/mcp-server/tools/one-line.js';
+import { emitNotice } from '@/mcp-server/tools/pbdb-notices.js';
 import {
   getPbdbService,
   isNotFoundError,
@@ -113,6 +114,30 @@ const TaxonOutputSchema = z.object({
     .describe('PBDB taxon id of the immediate parent, when known.'),
   parent_name: z.string().optional().describe('Name of the immediate parent taxon, when known.'),
   classification: ClassificationSchema,
+  homonyms: z
+    .array(
+      z
+        .object({
+          taxon_no: z
+            .number()
+            .int()
+            .positive()
+            .describe('Alternative matched ID to resolve with paleobiology_get_taxon.'),
+          name: z.string().describe('Name of the alternative taxon.'),
+          rank: z.string().describe('Rank of this match before any redirection.'),
+          phylum: ClassificationSchema.shape.phylum,
+          class: ClassificationSchema.shape.class,
+          occurrence_count: z
+            .number()
+            .optional()
+            .describe('Fossil occurrence count for this match, when reported.'),
+        })
+        .describe('A distinct alternative with its own rank and available classification.'),
+    )
+    .optional()
+    .describe(
+      'Other PBDB taxa matching an unqualified literal name. Resolve the intended taxon_no before using its accepted_no as base_id.',
+    ),
   extant: z
     .boolean()
     .optional()
@@ -182,6 +207,7 @@ export function shapeTaxon(taxon: Taxon): TaxonOutput {
     last_appearance: taxon.range.last_appearance,
   };
   if (taxon.extant != null) out.extant = taxon.extant;
+  if (taxon.homonyms) out.homonyms = taxon.homonyms;
   if (taxon.reference_no != null) out.reference_no = taxon.reference_no;
   if (taxon.parent_no != null) out.parent_no = taxon.parent_no;
   if (taxon.status) out.status = taxon.status;
@@ -205,7 +231,7 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     name: blankAsUnset(z.string().optional()).describe(
-      'Taxon name to resolve, e.g. "Tyrannosaurus" or "Ammonoidea". Provide this or taxon_no.',
+      'Taxon name to resolve, e.g. "Tyrannosaurus". Unqualified literal names also check for homonyms. Qualify a name to narrow the match, e.g. "Plantae:Ficus". Provide this or taxon_no.',
     ),
     taxon_no: z
       .number()
@@ -236,9 +262,11 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
       .string()
       .optional()
       .describe(
-        'Guidance when the child list was cut off at the per-page cap (naming the children_offset that reaches the next page), or when children_offset ran past the end of the child list.',
+        'Guidance on homonyms, an incomplete name check, the next children_offset or an offset past the last child.',
       ),
-    attribution: z.string().describe('CC-BY data attribution for the Paleobiology Database.'),
+    attribution: z
+      .string()
+      .describe('Data source and license reported by the Paleobiology Database.'),
   },
   enrichmentTrailer: {
     attribution: { label: 'Source' },
@@ -317,21 +345,26 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
 
     // A cut-off child list must never read as the complete one, and an empty page
     // past the end of a real child list is a paging mistake, not a childless taxon.
+    let pageNotice: string | undefined;
     if (out.children) {
       const start = out.children_offset ?? 0;
       const last = start + out.children.length;
       if (out.children_truncated) {
-        ctx.enrich.notice(
-          `Showing immediate children ${start + 1}–${last} of ${out.name}; more remain. ` +
-            `Advance children_offset to ${last} for the next page.`,
-        );
+        pageNotice = `Showing immediate children ${start + 1}–${last} of ${out.name}; more remain. Advance children_offset to ${last} for the next page.`;
       } else if (out.children.length === 0 && start > 0) {
-        ctx.enrich.notice(
-          `No immediate children at children_offset ${start} — the child list of ${out.name} ` +
-            'ends before it. Lower children_offset (0 starts at the first child).',
-        );
+        pageNotice = `No immediate children at children_offset ${start} — the child list of ${out.name} ends before it. Lower children_offset (0 starts at the first child).`;
       }
     }
+    emitNotice(
+      ctx,
+      pageNotice,
+      taxon.homonymCheckIncomplete
+        ? 'The PBDB homonym check was incomplete. Other matches may exist.'
+        : undefined,
+      out.homonyms
+        ? 'Name searches can combine homonyms. Qualify the name (e.g. Plantae:Ficus) or call paleobiology_get_taxon with the intended taxon_no and pass its accepted_no as base_id for clade searches.'
+        : undefined,
+    );
     return out;
   },
 
@@ -361,6 +394,17 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
 
     lines.push(`**first appearance:** ${fmtWindow(result.first_appearance)}`);
     lines.push(`**last appearance:** ${fmtWindow(result.last_appearance)}`);
+
+    if (result.homonyms) {
+      lines.push('', '**homonyms:**');
+      for (const match of result.homonyms) {
+        const details = [`taxon_no: ${match.taxon_no}`, oneLine(match.rank)];
+        const classification = fmtClassification(match);
+        if (classification) details.push(classification);
+        if (match.occurrence_count != null) details.push(`${match.occurrence_count} occ`);
+        lines.push(`- ${oneLine(match.name)} (${details.join(', ')})`);
+      }
+    }
 
     if (result.children && result.children.length > 0) {
       lines.push('', `**children (${result.children.length}):**`);

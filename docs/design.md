@@ -2,7 +2,7 @@
 
 The deep-time counterpart to `gbif-biodiversity-mcp-server`: fossil biodiversity over the
 [Paleobiology Database](https://paleobiodb.org) (PBDB), a community-curated record of where
-and when life existed across ~540 million years. Keyless, CC BY.
+and when life existed across ~540 million years. Keyless, CC0 1.0.
 
 > **Identity:** the display name is the hyphenated repo name `paleobiology-mcp-server` on
 > every surface (`createApp()` `name`/`title`, manifest `display_name`, docs headers).
@@ -16,11 +16,11 @@ and when life existed across ~540 million years. Keyless, CC BY.
 
 | Tool | Summary | readOnlyHint | openWorldHint | Key inputs | Output shape |
 |---|---|---|---|---|---|
-| `paleobiology_search_occurrences` | Fossil occurrences by taxon, time, geography, formation, and environment. First-page spill stages a bounded matching set. | `true` | `true` | `base_name` \| `base_id` \| `taxon_name` \| `match_name`, `collection_no`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `limit` (default 25, capped inline), `offset`, `canvas_id` | `{ occurrences[], spilled, canvas_id?, table_name?, row_count }` + enrichment `totalCount`, `notice?` |
-| `paleobiology_get_taxon` | Matched taxon record, accepted identity and status, classification, range, and optional children. | `true` | `true` | `name` \| `taxon_no`, `show_children` (default false), `children_offset` | `{ taxon_no, name, rank, reference_no?, accepted_no, accepted_name, accepted_rank, status?, classification, parent_no?, first_appearance, last_appearance, occurrence_count?, children?, children_offset?, children_truncated? }` |
-| `paleobiology_get_diversity` | Selected-set diversity and first/last appearances, with edge-bin and extant-policy notices. | `true` | `true` | `base_name` \| `base_id`, `count` (genera/species/families), `resolution` (period/epoch/age), `interval` \| (`max_ma`, `min_ma`), `country`, `state`, `county`, `formation`, `lithology`, `environment`, longitude/latitude bounds, `recent` (default false), `timerule` (`major`, `contain`, `overlap`) | `{ bins[], summary? }` plus time-rule and selection notices |
+| `paleobiology_search_occurrences` | Fossil occurrences by taxon, time, geography, formation, and environment. First-page spill stages a bounded matching set. | `true` | `true` | `base_name` \| `base_id` \| `taxon_name` \| `match_name`, `collection_no`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `preservation`, `id_quality`, `timerule`, `limit` (default 25, capped inline), `offset`, `canvas_id` | `{ occurrences[], spilled, canvas_id?, table_name?, row_count }` + enrichment `totalCount`, `notice?` |
+| `paleobiology_get_taxon` | Matched taxon record, accepted identity and status, classification, range, and optional children. | `true` | `true` | `name` \| `taxon_no`, `show_children` (default false), `children_offset` | `{ taxon_no, name, rank, reference_no?, accepted_no, accepted_name, accepted_rank, status?, classification, parent_no?, first_appearance, last_appearance, occurrence_count?, homonyms?, children?, children_offset?, children_truncated? }` |
+| `paleobiology_get_diversity` | Selected-set diversity and first/last appearances, with edge-bin and extant-policy notices. | `true` | `true` | `base_name` \| `base_id`, `count` (genera/species/families), `resolution` (period/epoch/age), `interval` \| (`max_ma`, `min_ma`), `country`, `state`, `county`, `formation`, `lithology`, `environment`, `preservation`, `id_quality`, longitude/latitude bounds, `recent` (default false), `timerule` (`major`, `contain`, `overlap`) | `{ bins[], summary? }` plus time-rule and selection notices |
 | `paleobiology_list_intervals` | The geologic time scale: eons→ages with absolute-age boundaries (Ma) and nesting. Reference lookup that grounds every temporal filter; translates "Late Cretaceous" ↔ "100.5–66.0 Ma". Browsing and every international-scale name come from the bundled PBDB international snapshot with no upstream call; a name outside it (`Late Maastrichtian`, `Lancian`) costs one PBDB lookup across the other scales. | `true` | `true` | `name` (substring match against the snapshot, exact match upstream), `min_ma` (≥0), `max_ma` (≥0), `level` (enum: `"eon"` \| `"era"` \| `"period"` \| `"epoch"` \| `"age"`) | `{ intervals[{ …, scale? }], source, snapshot_version }` |
-| `paleobiology_search_collections` | Fossil localities with strata, lithology, environment, and occurrence count; paginated inline. | `true` | `true` | `collection_no` (up to 10,000 IDs, first 1,000 distinct attempted), `base_name` \| `base_id`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `limit` (default 25, capped inline), `offset` | `{ collections[{ collection_no, … }], remaining_collection_nos? }` + enrichment `totalCount`, `truncated?`, `shown?`, `cap?`, `notice?` |
+| `paleobiology_search_collections` | Fossil localities with strata, lithology, environment, and occurrence count; paginated inline. | `true` | `true` | `collection_no` (up to 10,000 IDs, first 1,000 distinct attempted), `base_name` \| `base_id`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `preservation`, `id_quality`, `timerule`, `limit` (default 25, capped inline), `offset` | `{ collections[{ collection_no, … }], remaining_collection_nos? }` + enrichment `totalCount`, `truncated?`, `shown?`, `cap?`, `notice?` |
 | `paleobiology_get_references` | Resolve the first 500 distinct reference IDs in one request; unattempted IDs return separately from misses. | `true` | `true` | `reference_nos` (nonempty positive-integer list; repeats resolved once) | `{ references[{ reference_no, citation, title?, year?, authors?, editors?, publication?, volume?, issue?, first_page?, last_page?, publisher?, language?, doi?, publication_type? }], not_found[], remaining_reference_nos? }` |
 | `paleobiology_dataframe_query` | Run a read-only SQL `SELECT` over occurrence result sets staged on a DataCanvas by `paleobiology_search_occurrences` (count by interval, group by formation/country, roll up by family, map by region). | `true` | `false` | `canvas_id`, `sql` (SELECT only) | `{ rows[], row_count, truncated? }` |
 | `paleobiology_dataframe_describe` | List the tables and columns staged on a canvas — discover names before writing SQL for `paleobiology_dataframe_query`. | `true` | `false` | `canvas_id` | `{ tables[{ name, kind, row_count, columns[] }] }` |
@@ -41,14 +41,14 @@ emits a `canvas_id` MUST ship a `dataframe_query` tool in the same server, or th
 is dead output the agent cannot reach**), `paleobiology_dataframe_describe` (lists staged
 tables/columns so the agent can discover names before writing SQL), and
 `paleobiology_dataframe_drop` (opt-in, listed only when DataCanvas is on and
-`PALEOBIOLOGY_DATAFRAME_DROP_ENABLED=true`, default off — so the default surface is 6 tools,
-8 with the canvas on, 9 with drop enabled too). See `api-canvas`.
+`PALEOBIOLOGY_DATAFRAME_DROP_ENABLED=true`, default off — so the surface is 6 tools with the canvas off,
+8 by default, 9 with drop enabled too). See `api-canvas`.
 
 ### Resources
 
 | URI Template | Returns | Tool-coverage note |
 |---|---|---|
-| `paleobiology://occurrence/{occurrence_no}` | One fossil occurrence (full `show` blocks: coords + paleo-coords, classification, strata, locality). | Convenience mirror of a single-occurrence read; `paleobiology_search_occurrences` covers the same data for tool-only clients. |
+| `paleobiology://occurrence/{occurrence_no}` | One fossil occurrence (full `show` blocks: coords + paleo-coords, classification, strata, locality, abundance). | Convenience mirror of a single-occurrence read; `paleobiology_search_occurrences` covers the same data for tool-only clients. |
 | `paleobiology://taxon/{taxon_no}` | One taxon record + fossil range + classification. | Mirror of `paleobiology_get_taxon` by `taxon_no`. |
 | `paleobiology://reference/{reference_no}` | One bibliographic reference (formatted citation + structured fields). | Mirror of one `paleobiology_get_references` entry; a miss fails `reference_not_found`. |
 
@@ -125,11 +125,9 @@ those records to readable fields before normalization. Raw codes never reach the
 
 - **No auth, no API key.** PBDB is fully open. Server runs in `MCP_AUTH_MODE=none`; tools
   carry no auth scopes.
-- **Licensing / attribution:** PBDB data is **CC BY** — downstream use must credit the
-  Paleobiology Database. Surface the attribution in the server `instructions` and note it in
-  occurrence/collection output provenance.
+- **Source credit.** PBDB reports CC0 1.0 in its `datainfo` metadata and [User Guide §1.6.4](https://escholarship.org/content/qt9gg7n69f/qt9gg7n69f.pdf#page=6). Keep the database name on responses and resolve the underlying publications for scientific citations.
 - **Rate limits:** PBDB publishes no hard rate limit; it is a research database, not a
-  high-QPS service. Be a good citizen — single requests per tool call, `withRetry` with
+  high-QPS service. Use one request per operation, `withRetry` with
   modest backoff (degraded-upstream tier), and lean on the bundled interval snapshot so
   browsing the time scale and every international-scale name cost no request at all.
 - **Data freshness:** occurrence/taxon/diversity/collection data is live (queried per call).
@@ -176,19 +174,20 @@ surface **bare integers** to the agent and document which tool emits each.
 /** A fossil occurrence — one identified specimen-set at one collection. */
 interface Occurrence {
   occurrence_no: number;          // PBDB occurrence id (bare int)
-  collection_no: number;          // the locality this came from → search_collections
-  identified_name: string;        // the original field/published identification
-  identified_rank: TaxonRank;     // rank of the identified name
-  accepted_name: string;          // PBDB's resolved accepted name (may differ from identified)
-  accepted_rank: TaxonRank;
-  accepted_no: number;            // taxon_no of the accepted name → get_taxon
-  // Age — ALWAYS surface named interval AND Ma boundaries together:
-  early_interval: string;         // e.g. "Late Maastrichtian"
+  collection_no?: number;         // the locality this came from → search_collections
+  abund_value?: string;           // numeric, ordinal or categorical
+  abund_unit?: string;            // independent of the value
+  identified_name?: string;       // the original field/published identification
+  identified_rank?: TaxonRank;
+  accepted_name?: string;         // may differ from the original identification
+  accepted_rank?: TaxonRank;
+  accepted_no?: number;           // taxon_no of the accepted name → get_taxon
+  early_interval?: string;        // e.g. "Late Maastrichtian"
   late_interval?: string;         // present when the age spans two named intervals
-  max_ma: number;                 // older bound (Ma)
-  min_ma: number;                 // younger bound (Ma)
+  max_ma?: number;                // older bound (Ma)
+  min_ma?: number;                // younger bound (Ma)
   // Two coordinate systems — label distinctly, never conflate:
-  lng: number; lat: number;       // MODERN position (where the rock is today)
+  lng?: number; lat?: number;     // MODERN position (where the rock is today)
   paleolng?: number; paleolat?: number; // PALEO position (where it sat at deposition)
   paleomodel?: string;            // plate model used (e.g. "gplates")
   geoplate?: string;              // tectonic plate id
@@ -196,28 +195,29 @@ interface Occurrence {
   formation?: string;             // geologic formation
   cc?: string;                    // ISO country code
   state?: string;
-  reference_no: number;           // PBDB bibliographic ref
+  reference_no?: number;          // PBDB bibliographic ref
 }
 
 /** A taxon record + its fossil temporal range. */
 interface Taxon {
   taxon_no: number;               // matched taxon id (bare int)
-  name: string;                   // matched name
+  name?: string;                  // matched name
   accepted_no?: number;           // accepted-clade search selector
-  accepted_name: string;
+  accepted_name?: string;
   accepted_rank?: TaxonRank;
   status?: string;                // PBDB taxonomic status, verbatim
   reference_no?: number;          // publication used to enter the matched name
-  rank: TaxonRank;
+  rank?: TaxonRank;
   parent_no?: number;             // immediate parent taxon
   classification: {               // higher classification (from the `class` block)
     phylum?: string; class?: string; order?: string; family?: string; genus?: string;
   };
   extant?: boolean;               // Omitted when PBDB has no extant-status opinion.
-  occurrence_count: number;       // noc — number of fossil occurrences
+  occurrence_count?: number;      // noc — number of fossil occurrences
+  homonyms?: { taxon_no: number; name: string; rank: TaxonRank; phylum?: string; class?: string; occurrence_count?: number }[];
   range: {                        // FAD/LAD, from the `app` block — each a Ma window:
-    first_appearance: { max_ma: number; min_ma: number; early_interval: string };
-    last_appearance:  { max_ma: number; min_ma: number; late_interval: string };
+    first_appearance: { max_ma?: number; min_ma?: number; interval?: string };
+    last_appearance:  { max_ma?: number; min_ma?: number; interval?: string };
   };
   children?: TaxonStub[];         // immediate children when show_children=true
 }
@@ -343,7 +343,7 @@ framework lazy-loads it on the first canvas use, so with the canvas off it is ne
 Each step is independently buildable + testable.
 
 1. **Config + server identity.** `server-config.ts` (Zod schema, env mapping); set
-   `createApp()` `name`/`title` to `paleobiology-mcp-server`, add CC-BY attribution +
+   `createApp()` `name`/`title` to `paleobiology-mcp-server`, add PBDB attribution +
    modern-vs-paleo-coords guidance to `instructions`. Remove echo definitions.
 2. **`IntervalIndex` + bundled snapshot.** Generate `src/services/intervals/time-scale-data.ts` from PBDB
    `/intervals/list?scale_id=1` and record the source and retrieval date. Then
@@ -390,8 +390,8 @@ picks the right one.
 
 | # | Tool | Why |
 |---|---|---|
-| 1 | `paleobiology_list_intervals` (`name: "Mesozoic"`) | Translate "Mesozoic" → 251.9–66.0 Ma boundaries to bound the query (or pass the named era directly). |
-| 2 | `paleobiology_get_diversity` (`base_name: "Dinosauria"`, `count: "genera"`, `resolution: "period"`, `max_ma: 251.9`, `min_ma: 66`) | Returns per-period bins with genus counts + origination/extinction, inline — the Mesozoic is ~3 periods (or ~10 epochs / ~30 ages at finer resolution), a bounded bin set that fits the response. |
+| 1 | `paleobiology_list_intervals` (`name: "Mesozoic"`) | Use the full 251.902–66 Ma span or pass the named era directly. Rounding the older edge to 251.9 cuts the Triassic. |
+| 2 | `paleobiology_get_diversity` (`base_name: "Dinosauria"`, `count: "genera"`, `resolution: "period"`, `max_ma: 251.902`, `min_ma: 66`) | Returns per-period bins with genus counts + origination/extinction, inline — the Mesozoic is ~3 periods (or ~10 epochs / ~30 ages at finer resolution), a bounded bin set that fits the response. |
 
 The bins arrive in one call; the agent reads the curve, the turnover, and the
 origination/extinction directly from the inline set. No canvas hop — a diversity series tops
@@ -422,6 +422,11 @@ combining their records; shared name text does not establish a shared taxonomic 
 ---
 
 ## Design Decisions
+
+- **Disambiguate at lookup.** A literal name starts one parallel `taxa/list` check with `match_name`, bounded by 1.5 seconds and the configured timeout. Match by taxon ID and discard nested namesake subgenera. Keep the primary answer and flag an incomplete check if the list fails. An ID, qualified name, list or pattern skips the check. Searches can combine homonyms, so callers should resolve an alternative by ID and pass its accepted ID as `base_id`.
+- **Select before paging.** PBDB applies `preservation` as `pres`, `id_quality` as `idqual`, and `timerule` to occurrences, staged rows, localities and diversity. Defaults stay off the wire. The modifiers alone cannot start a search. Locality `n_occs` counts all records at a matching locality unless the query includes a clade. With a clade it counts records that also match the modifiers.
+- **Use complete diversity bins.** PBDB applies the time rule again within each bin and omits partial bins. Compare only the effective window against the bundled scale. Named lists span their outer edges and supersede numeric bounds. A regional or unknown name leaves the cuts unknown. Offer wider bounds and, for empty spans, a finer resolution only if a full subdivision fits. Leave all counters intact because `imprecise_time` can include other exclusions.
+- **Retain recorded abundance.** Request the `abund` output block on occurrence lists and single records without filtering unmeasured rows. Nullable `VARCHAR` columns preserve categories, precision and units even if the first measured row falls beyond the preview.
 
 - **6 domain tools, not a PBDB endpoint mirror.** Each tool is a user goal ("when did this
   live", "plot diversity"), not a 1:1 wrap of `/occs/list` etc. The `/taxa/single` +
@@ -533,8 +538,7 @@ combining their records; shared name text does not establish a shared taxonomic 
   pages, complete pages, empty results, page failures, and canvas-disabled calls acquire no
   canvas and leave any supplied canvas untouched. This avoids repeating whole-set work while paging.
 - **One deadline and atomic replacement.** Page acquisition, optional staging acquisition,
-  and registration share a 55-second deadline. Transient extra-fetch failures return the
-  valid page with a staging-unavailable notice; caller cancellation propagates. Invalid
+  and registration share a 55-second deadline. A staging fetch timeout leaves the page usable and suggests a narrower selection. Temporary availability and rate-limit failures with time remaining suggest retrying the first page. Caller cancellation propagates. Invalid
   canvas IDs and capacity errors stay typed failures. A failed registration cleans up a
   newly minted canvas; on reuse, the provider transaction preserves the previous committed
   table. Successful reuse replaces the deterministic occurrence table, never appends.
@@ -583,7 +587,7 @@ combining their records; shared name text does not establish a shared taxonomic 
   missing paleo-coordinate is "unknown", not "0,0". Required-vs-optional in the output schema
   is set against this real sparsity (every geology/paleo field is optional).
 - **Provenance.** Where recorded, `reference_no` identifies the occurrence or collection publication, or the matched taxon's name-entry publication; the response
-  enrichment carries the CC-BY attribution string. The agent can cite the source, and
+  enrichment carries the PBDB source and CC0 designation. The agent can cite the source, and
   `paleobiology_get_references` resolves `reference_no` to the full citation.
 - **Locality ID batches.** Deduplicate up to 10,000 input IDs in first-seen order. Page PBDB's locality rows for the first 1,000 distinct IDs before submitting `remaining_collection_nos` with the same filters at offset 0. Known IDs excluded by another filter and unattempted IDs are distinct from explicitly reported unknowns.
 - **References resolve in batches, misses are results.** `refs/list` answers many IDs in one
@@ -605,6 +609,7 @@ typed contract entries:
 
 | Tool | `reason` | code | when | recovery |
 |---|---|---|---|---|
+| `paleobiology_search_occurrences` | `time_limit_exceeded` | `Timeout` | The requested page hit the PBDB request timeout or shared deadline. | Narrow by interval, region or a lower-rank clade. |
 | `paleobiology_get_taxon` | `taxon_not_found` | `NotFound` | Name/`taxon_no` resolves to no PBDB taxon. | "If searching by name: check the spelling or try a higher rank (genus → family). If searching by taxon_no: re-run `paleobiology_get_taxon` by name to obtain a valid integer." |
 | `paleobiology_get_taxon` | `missing_selector` | `InvalidParams` | Neither `name` nor `taxon_no` was provided. | "Provide either a taxon name or a positive integer `taxon_no` to identify the taxon." |
 | `paleobiology_get_taxon` | `conflicting_selector` | `InvalidParams` | Both `name` and `taxon_no` were provided, whether or not they agree. | "Send `taxon_no` alone when the id is already resolved, or `name` alone when working from a name — drop the other and retry." |
@@ -675,7 +680,7 @@ by baseline classification.
 - 3 resources: `paleobiology://occurrence/{occurrence_no}`,
   `paleobiology://taxon/{taxon_no}`, `paleobiology://reference/{reference_no}`.
 - `vocab=pbdb` normalization; modern + paleo coords; named-interval ↔ Ma echoing; bundled PBDB international
-  time-scale snapshot; CC-BY attribution; DataCanvas spill for `paleobiology_search_occurrences`
+  time-scale snapshot; PBDB attribution; DataCanvas spill for `paleobiology_search_occurrences`
   only (diversity + collections return inline per the earns-its-keep gate); graceful
   degradation when canvas is disabled.
 

@@ -158,6 +158,25 @@ describe('dataframe tool registration', { timeout: 20_000 }, () => {
   });
 });
 
+// tools/list makes no tool calls, so even an opted-in server has no report to send.
+describe('usage reports', () => {
+  const endpoint = 'https://telemetry.cyanheads.com/v1/reports';
+  it('announces the receiver only after opt-in', async () => {
+    const result = await start({ MCP_USAGE_REPORTING: 'true' });
+    expect(result.exitCode, result.diagnostic).toBe(0);
+    expect(result.stderr).toContain(endpoint);
+  });
+
+  it.each([{}, { MCP_USAGE_REPORTING: 'true', DO_NOT_TRACK: '1' }])(
+    'keeps reporting off with %j',
+    async (env) => {
+      const result = await start(env);
+      expect(result.exitCode, result.diagnostic).toBe(0);
+      expect(result.stderr).not.toContain(endpoint);
+    },
+  );
+});
+
 describe('invalid server env var', { timeout: 20_000 }, () => {
   it.each([
     ['PBDB_TIMEOUT_MS', 'PBDB_TIMEOUT_MS', { PBDB_TIMEOUT_MS: 'abc' }],

@@ -10,17 +10,24 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
+import {
+  occurrenceSelection,
+  selectionModifiers,
+  selectionNotice,
+} from '@/mcp-server/tools/occurrence-selection.js';
 import { oneLine } from '@/mcp-server/tools/one-line.js';
 import { ENVIRONMENTS } from '@/mcp-server/tools/paging.js';
 import {
   emitNotice,
   ignoredFilterNotice,
   intervalPrecedenceNotice,
+  joinNotices,
 } from '@/mcp-server/tools/pbdb-notices.js';
+import { getIntervalIndex } from '@/services/intervals/interval-index.js';
 import { DiversitySummarySchema } from '@/services/pbdb/diversity-summary.js';
 import { getPbdbService } from '@/services/pbdb/pbdb-service.js';
 import type { DiversityFilter } from '@/services/pbdb/types.js';
-import { DIVERSITY_TIME_RULES, PBDB_ATTRIBUTION } from '@/services/pbdb/types.js';
+import { PBDB_ATTRIBUTION } from '@/services/pbdb/types.js';
 
 const COUNTS = ['genera', 'species', 'families'] as const;
 const RESOLUTIONS = ['period', 'epoch', 'age'] as const;
@@ -60,7 +67,7 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     base_name: blankAsUnset(z.string().optional()).describe(
-      'Clade-inclusive taxon to count, e.g. "Dinosauria" or "Ammonoidea" — this taxon and all descendants. Supply this or base_id (exactly one is required, never both).',
+      'Clade-inclusive taxon to count, e.g. "Dinosauria" or "Ammonoidea" — this taxon and all descendants. PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id (exactly one is required, never both).',
     ),
     base_id: z
       .number()
@@ -74,9 +81,10 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
       'What to count per bin: "genera" (default), "species", or "families".',
     ),
     resolution: blankAsUnset(z.enum(RESOLUTIONS).default('period')).describe(
-      'Bin resolution: "period" (default, coarse), "epoch", or "age" (finest).',
+      'Bin resolution: "period" (default, coarse), "epoch", or "age" (finest). PBDB omits partial bins. Choose a resolution that fits inside the requested span.',
     ),
-    timerule: blankAsUnset(z.enum(DIVERSITY_TIME_RULES).optional()).describe(
+    ...selectionModifiers,
+    timerule: selectionModifiers.timerule.describe(
       'How PBDB selects occurrences and assigns bins: "major" (default) requires more than half the occurrence age range, "contain" requires full containment, and "overlap" includes any overlap and can count one occurrence in multiple bins.',
     ),
     recent: z
@@ -132,7 +140,7 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
         'Northern latitude edge in degrees; valid alone as a half-plane. PBDB normalizes inverted latitude bounds.',
       ),
     interval: blankAsUnset(z.string().optional()).describe(
-      'Named geologic interval bounding the span, e.g. "Mesozoic". Takes precedence over max_ma and min_ma.',
+      'Named geologic interval bounding the span, e.g. "Mesozoic". Commas or dashes span the oldest through youngest named intervals. Takes precedence over max_ma and min_ma.',
     ),
     max_ma: z
       .number()
@@ -165,7 +173,9 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
       .describe(
         'Effective time rule, sampled-turnover interpretation, extant-range policy, selection-boundary guidance, empty-result selectors and ignored-filter warnings.',
       ),
-    attribution: z.string().describe('CC-BY data attribution for the Paleobiology Database.'),
+    attribution: z
+      .string()
+      .describe('Data source and license reported by the Paleobiology Database.'),
   },
   enrichmentTrailer: {
     attribution: { label: 'Source' },
@@ -237,26 +247,11 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     }
 
     const filter: DiversityFilter = {
+      ...occurrenceSelection(input),
       count: input.count,
       resolution: input.resolution,
     };
     if (input.recent) filter.recent = true;
-    if (input.timerule) filter.timerule = input.timerule;
-    if (input.country) filter.country = input.country;
-    if (input.state) filter.state = input.state;
-    if (input.county) filter.county = input.county;
-    if (input.formation) filter.formation = input.formation;
-    if (input.lithology) filter.lithology = input.lithology;
-    if (input.environment) filter.environment = input.environment;
-    if (input.lngmin != null) filter.lngmin = input.lngmin;
-    if (input.lngmax != null) filter.lngmax = input.lngmax;
-    if (input.latmin != null) filter.latmin = input.latmin;
-    if (input.latmax != null) filter.latmax = input.latmax;
-    if (input.base_name) filter.baseName = input.base_name;
-    if (input.base_id != null) filter.baseId = input.base_id;
-    if (input.interval) filter.interval = input.interval;
-    if (input.max_ma != null) filter.maxMa = input.max_ma;
-    if (input.min_ma != null) filter.minMa = input.min_ma;
 
     const { bins, summary, warnings } = await getPbdbService().getDiversity(filter, ctx);
     // PBDB returns bins newest-first; present them oldest-first (highest max_ma
@@ -295,14 +290,12 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
       ctx,
       ignoredFilterNotice(warnings),
       precedence,
-      `PBDB time rule: timerule=${input.timerule ?? 'major'}.`,
+      selectionNotice(filter, 'diversity', bins.length),
+      partialBinNotice(filter, bins.length === 0),
       `Originations and extinctions are first/last appearances within the selected occurrence set, not established biological events. ${edges} recent=${input.recent}: ${input.recent ? 'known extant taxa range through to the present; other boundary effects remain' : 'ranges end at the latest selected fossil, including known extant taxa'}.`,
       bins.length === 0
         ? `No diversity bins for "${clade}" over the requested span. Verify the taxon with paleobiology_get_taxon and confirm the interval/Ma range overlaps its fossil range. Applied selectors: ${selectors}.`
-        : undefined,
-      bins.length > 0
-        ? 'Implied counts are experimental estimates from imprecisely identified occurrences. Range-through counts taxa whose range crosses both boundaries of a bin.'
-        : undefined,
+        : 'Implied counts are experimental estimates from imprecisely identified occurrences. Range-through counts taxa whose range crosses both boundaries of a bin.',
     );
     return summary === undefined ? { bins } : { bins, summary };
   },
@@ -341,3 +334,20 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     ];
   },
 });
+
+/** Widen only the cut edges. Keep the original outer bounds when replacing a named span. */
+function partialBinNotice(filter: DiversityFilter, empty: boolean): string | undefined {
+  const window = getIntervalIndex().diversityCuts(filter);
+  if (!window) return undefined;
+  const names = window.cuts.map((iv) => `${iv.name} (${iv.max_ma}–${iv.min_ma} Ma)`).join(' and ');
+  const bounds: string[] = [];
+  if (window.maxMa !== undefined) bounds.push(`max_ma=${window.maxMa}`);
+  if (window.minMa !== undefined) bounds.push(`min_ma=${window.minMa}`);
+  return joinNotices(
+    `PBDB omits partial bins. On the bundled scale this window cuts ${names}. To include the full span, ${filter.interval ? 'replace interval with' : 'use'} ${bounds.join(' and ')}.`,
+    empty && window.finer
+      ? `To keep the original span, try resolution: "${window.finer}".`
+      : undefined,
+    'Partial bins can contribute to imprecise_time alongside other time exclusions.',
+  );
+}

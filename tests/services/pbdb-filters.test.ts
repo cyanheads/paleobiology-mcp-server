@@ -67,6 +67,23 @@ describe('PBDB request filters', () => {
     }
   });
 
+  it('requests the same output blocks without filtering unmeasured occurrences', async () => {
+    const filter = { collectionNo: 332, limit: 1, offset: 0 };
+    const ctx = createMockContext();
+    await service.searchOccurrences(filter, ctx);
+    await service.searchOccurrenceSet(filter, ctx);
+    fetchWithTimeout.mockResolvedValueOnce(Response.json({ records: [{ occurrence_no: '3468' }] }));
+    expect(await service.getOccurrence(3468, ctx)).toEqual({ occurrence_no: 3468 });
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(3);
+    for (const [url] of fetchWithTimeout.mock.calls) {
+      const params = new URL(url).searchParams;
+      expect(params.has('abund')).toBe(false);
+      expect(params.get('show')?.split(',')).toEqual(
+        expect.arrayContaining(['coords', 'loc', 'strat', 'class', 'paleoloc', 'abund']),
+      );
+    }
+  });
+
   it('passes lithology alongside a diversity clade', async () => {
     const filter = {
       baseId: 38613,
@@ -128,6 +145,9 @@ describe('PBDB request filters', () => {
         formation: 'Hell Creek',
         environment: 'freshwater',
         interval: 'Cretaceous',
+        preservation: ['regular', 'ichno'],
+        idQuality: 'genus_certain',
+        timerule: 'overlap',
         latmax: -60,
         offset: 99,
         limit: 2,
@@ -142,6 +162,9 @@ describe('PBDB request filters', () => {
     expect(params.get('envtype')).toBe('lacustrine,fluvial');
     expect(params.get('base_id')).toBe('txn:52775');
     expect(params.get('latmax')).toBe('-60');
+    expect(params.get('pres')).toBe('regular,ichno');
+    expect(params.get('idqual')).toBe('genus_certain');
+    expect(params.get('timerule')).toBe('overlap');
     expect(result).toMatchObject({
       rows: [{ occurrence_no: 139340, formation: 'Hell Creek', cc: 'US' }],
       meta: { recordsFound: 50001, warnings: ['test warning'] },
