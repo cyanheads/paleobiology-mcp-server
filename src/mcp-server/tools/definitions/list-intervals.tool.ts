@@ -107,7 +107,7 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
       // tool, not an incident — unlike interval_lookup_unavailable below, which is
       // a real upstream fault and keeps the default error level.
       severity: 'info',
-      when: 'A named interval filter matched nothing — neither the bundled international scale (after any level or Ma filters) nor a PBDB lookup across its other time scales.',
+      when: 'The name matched neither the bundled international scale nor a PBDB lookup across its other time scales.',
       recovery:
         'Check the spelling, call paleobiology_list_intervals without a name to browse the international scale, or query by min_ma/max_ma instead.',
     },
@@ -138,32 +138,19 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
 
     const index = getIntervalIndex();
     const filters: IntervalFilters = {};
-    if (input.name) filters.name = input.name;
     if (input.min_ma != null) filters.minMa = input.min_ma;
     if (input.max_ma != null) filters.maxMa = input.max_ma;
     if (input.level) filters.level = input.level;
 
-    const hasFilters =
-      input.name != null || input.min_ma != null || input.max_ma != null || input.level != null;
-    let matches: Interval[] = hasFilters ? index.filter(filters) : index.all();
+    // A rank or age exclusion never turns an offline name hit into a network lookup.
+    let named = input.name ? index.filter({ name: input.name }) : undefined;
     let source: Source = 'bundled_ics';
-
-    /*
-     * The fallback fires on ONE condition: a name the bundled snapshot does not
-     * carry AT ALL. An empty result for a name the snapshot knows means the
-     * level/Ma filters excluded it — a bundled answer, and no reason to reach the
-     * network — so that case is re-checked here rather than inferred from the
-     * filtered count.
-     */
-    if (
-      matches.length === 0 &&
-      input.name != null &&
-      index.filter({ name: input.name }).length === 0
-    ) {
+    if (input.name && named?.length === 0) {
       let upstream: Interval | undefined;
       try {
         upstream = await getPbdbService().lookupInterval(input.name, ctx);
       } catch (err) {
+        if (ctx.signal.aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
         // Never let an unreachable PBDB read as "that interval does not exist" —
         // the agent gets a retry hint and keeps the offline scale.
         ctx.log.warning('Upstream interval lookup failed', {
@@ -176,28 +163,39 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
           { ...ctx.recoveryFor('interval_lookup_unavailable') },
         );
       }
-      if (upstream) {
-        // Re-apply the caller's filters: the upstream hit is one interval, and a
-        // level or Ma window it falls outside still means "no match".
-        matches = filterIntervals([upstream], filters);
-        source = 'pbdb_upstream';
+      if (!upstream) {
+        throw ctx.fail('interval_not_found', `No interval matched name "${input.name}".`, {
+          ...ctx.recoveryFor('interval_not_found'),
+        });
       }
+      named = [upstream];
+      source = 'pbdb_upstream';
     }
 
+    const matches = named ? filterIntervals(named, filters) : index.filter(filters);
     ctx.enrich.total(matches.length);
     ctx.log.info('Interval lookup', { count: matches.length, source, filters: input });
 
-    // A name filter that matches nothing is a genuine not-found (the agent asked
-    // for a specific named interval). An empty Ma/level filter is just an empty list.
-    if (matches.length === 0 && input.name != null) {
-      throw ctx.fail('interval_not_found', `No interval matched name "${input.name}".`, {
-        ...ctx.recoveryFor('interval_not_found'),
-      });
-    }
     if (matches.length === 0) {
-      ctx.enrich.notice(
-        'No interval matched the Ma/level filters. Widen the range or drop the level filter.',
-      );
+      if (named) {
+        const found = named
+          .map((iv) => `${oneLine(iv.name)} (${oneLine(iv.level)}, ${iv.max_ma}–${iv.min_ma} Ma)`)
+          .join(', ');
+        const constraints = [
+          input.level && `level=${input.level}`,
+          input.min_ma != null && `min_ma=${input.min_ma}`,
+          input.max_ma != null && `max_ma=${input.max_ma}`,
+        ]
+          .filter(Boolean)
+          .join(', ');
+        ctx.enrich.notice(
+          `Found ${found}. No match satisfies ${constraints}. Query by name alone to see all matches.`,
+        );
+      } else {
+        ctx.enrich.notice(
+          'No interval matched the Ma/level filters. Widen the range or drop the level filter.',
+        );
+      }
     }
 
     return {

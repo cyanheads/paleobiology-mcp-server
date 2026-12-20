@@ -55,6 +55,26 @@ beforeEach(() => {
 });
 
 describe('paleobiology_list_intervals', () => {
+  it('keeps surviving substring matches offline without a notice', async () => {
+    const result = await runToolContract(listIntervalsTool, {
+      name: 'cretaceous',
+      level: 'period',
+    });
+    expect(result.structuredContent).toMatchObject({
+      intervals: [{ name: 'Cretaceous' }],
+      totalCount: 1,
+      source: 'bundled_ics',
+    });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    expect(lookupInterval).not.toHaveBeenCalled();
+  });
+
+  it('passes exact upstream names with dashes to PBDB unchanged', async () => {
+    const name = 'Hedbergella sigali–H. delrioensis';
+    await runToolContract(listIntervalsTool, { name });
+    expect(lookupInterval).toHaveBeenCalledWith(name, expect.anything());
+  });
+
   it('returns only positive-duration overlapping stages on both surfaces (#43)', async () => {
     const result = await runToolContract(listIntervalsTool, {
       min_ma: 66,
@@ -80,17 +100,15 @@ describe('paleobiology_list_intervals', () => {
       min_ma: 60,
       max_ma: 66,
     });
-    expect(excluded.isError).toBe(true);
+    expect(excluded.isError).toBeFalsy();
     expect(excluded.structuredContent).toMatchObject({
-      error: {
-        data: {
-          reason: 'interval_not_found',
-          recovery: { hint: expect.stringContaining('Check the spelling') },
-        },
-      },
+      intervals: [],
+      totalCount: 0,
+      source: 'pbdb_upstream',
+      notice: expect.stringContaining('Late Maastrichtian (subage, 72.2–66 Ma)'),
     });
     expect(renderText(excluded.content as { type: string; text?: string }[])).toContain(
-      'Check the spelling',
+      'Late Maastrichtian (subage, 72.2–66 Ma)',
     );
     const point = await runToolContract(listIntervalsTool, {
       name: 'Late Maastrichtian',
@@ -113,7 +131,9 @@ describe('paleobiology_list_intervals', () => {
       max_ma: 66,
     });
     expect(result.structuredContent).toMatchObject({
-      error: { data: { reason: 'interval_not_found' } },
+      intervals: [],
+      source: 'bundled_ics',
+      notice: expect.stringContaining('max_ma=66'),
     });
     expect(lookupInterval).not.toHaveBeenCalled();
   });
@@ -142,11 +162,45 @@ describe('paleobiology_list_intervals', () => {
     // result here is a bundled answer — not a reason to go looking upstream.
     const ctx = createMockContext({ errors: listIntervalsTool.errors });
     const input = listIntervalsTool.input.parse({ name: 'Maastrichtian', level: 'period' });
-    await expect(listIntervalsTool.handler(input, ctx)).rejects.toMatchObject({
-      code: JsonRpcErrorCode.NotFound,
-      data: { reason: 'interval_not_found' },
+    await expect(listIntervalsTool.handler(input, ctx)).resolves.toMatchObject({
+      intervals: [],
+      source: 'bundled_ics',
     });
+    expect(getEnrichment(ctx).notice).toContain('level=period');
     expect(lookupInterval).not.toHaveBeenCalled();
+  });
+
+  it('explains all excluded substring matches on both surfaces', async () => {
+    const result = await runToolContract(listIntervalsTool, {
+      name: 'Cretaceous',
+      min_ma: 10,
+      max_ma: 20,
+    });
+    expect(result.structuredContent).toMatchObject({
+      intervals: [],
+      totalCount: 0,
+      source: 'bundled_ics',
+      snapshot_version: expect.stringContaining('PBDB international scale'),
+    });
+    for (const detail of [
+      'Cretaceous (period, 143.1–66 Ma)',
+      'Early Cretaceous (epoch, 143.1–100.5 Ma)',
+      'Late Cretaceous (epoch, 100.5–66 Ma)',
+      'min_ma=10',
+      'max_ma=20',
+    ]) {
+      expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(detail) });
+      expect(JSON.stringify(result.content)).toContain(detail);
+    }
+    expect(lookupInterval).not.toHaveBeenCalled();
+  });
+
+  it('trims the name before the exact upstream lookup', async () => {
+    lookupInterval.mockResolvedValue(lateMaastrichtian());
+    const result = await runToolContract(listIntervalsTool, { name: '  Late Maastrichtian  ' });
+    expect(lookupInterval).toHaveBeenCalledWith('Late Maastrichtian', expect.anything());
+    expect(result.structuredContent).toMatchObject({ intervals: [{ interval_no: 654 }] });
+    expect(JSON.stringify(result.content)).toContain('int #654');
   });
 
   it('resolves a sub-stage name upstream when the bundled snapshot misses (#19)', async () => {
@@ -189,9 +243,11 @@ describe('paleobiology_list_intervals', () => {
     } satisfies Interval);
     const ctx = createMockContext({ errors: listIntervalsTool.errors });
     const input = listIntervalsTool.input.parse({ name: 'Lancian', min_ma: 150, max_ma: 200 });
-    await expect(listIntervalsTool.handler(input, ctx)).rejects.toMatchObject({
-      data: { reason: 'interval_not_found' },
+    await expect(listIntervalsTool.handler(input, ctx)).resolves.toMatchObject({
+      intervals: [],
+      source: 'pbdb_upstream',
     });
+    expect(getEnrichment(ctx).notice).toContain('Lancian (age, 72.2–66 Ma)');
 
     // Same name, a window that does overlap: resolved, and labeled with its scale.
     const ctx2 = createMockContext({ errors: listIntervalsTool.errors });
@@ -228,6 +284,13 @@ describe('paleobiology_list_intervals', () => {
     expect(
       entries.find((e) => e.reason === 'interval_lookup_unavailable')?.severity,
     ).toBeUndefined();
+  });
+
+  it('propagates lookup cancellation without recommending a retry', async () => {
+    const abort = new DOMException('Cancelled', 'AbortError');
+    lookupInterval.mockRejectedValue(abort);
+    const ctx = createMockContext({ errors: listIntervalsTool.errors });
+    await expect(listIntervalsTool.handler({ name: 'Lancian' }, ctx)).rejects.toBe(abort);
   });
 
   it('reports an unreachable PBDB as unavailable, never as a missing interval', async () => {
