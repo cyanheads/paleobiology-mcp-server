@@ -342,7 +342,9 @@ export interface TaxonStub {
  * present (the normalizer rejects any bin that omits them), so they're required.
  */
 export interface DiversityBin {
+  bottom_last?: number; // X_bL
   extinctions: number; // X_bL + X_FL — taxa whose last occurrence is in this bin
+  first_through?: number; // X_Ft
   implied: number;
   interval: string;
   max_ma: number;
@@ -351,6 +353,7 @@ export interface DiversityBin {
   originations: number; // X_Ft + X_FL — taxa whose first occurrence is in this bin
   range_through: number; // X_bt — taxa crossing both boundaries
   sampled_in_bin: number;
+  singletons?: number; // X_FL
 }
 
 /**

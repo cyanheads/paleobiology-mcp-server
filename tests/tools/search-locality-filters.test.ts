@@ -5,6 +5,7 @@
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { initIntervalIndex } from '@/services/intervals/interval-index.js';
 
 const fetchWithTimeout = vi.fn();
 vi.mock('@cyanheads/mcp-ts-core/utils', async (importActual) => ({
@@ -42,9 +43,55 @@ function params(call: number): URLSearchParams {
 }
 
 beforeEach(() => {
+  initIntervalIndex();
   fetchWithTimeout.mockReset();
   fetchWithTimeout.mockImplementation(() => Promise.resolve(reply([])));
   initPbdbService({} as never);
+});
+
+describe('PBDB filter syntax', () => {
+  for (const search of [searchCollectionsTool, searchOccurrencesTool]) {
+    it(`${search.name} trims scalar filters without rewriting expressions`, async () => {
+      const result = await runToolContract(search, {
+        formation: '  Hell  Creek%  ',
+        lithology: ' carbonate,^bafflestone ',
+        state: ' Montana ',
+        county: ' Garfield ',
+        interval: ' Givetian – Famennian ',
+      });
+      for (const [key, value] of Object.entries({
+        formation: 'Hell  Creek%',
+        lithology: 'carbonate,^bafflestone',
+        state: 'Montana',
+        county: 'Garfield',
+      })) {
+        expect(params(0).get(key)).toBe(value);
+        expect(result.structuredContent).toMatchObject({
+          notice: expect.stringContaining(`${key}=${value}`),
+        });
+        expect(JSON.stringify(result.content)).toContain(`${key}=${value}`);
+      }
+      expect(params(0).get('interval')).toBe('Givetian - Famennian');
+    });
+  }
+
+  it.each([...'‐‑‒–—―−'])('converts %s only in a fully resolved span', async (dash) => {
+    await runToolContract(searchCollectionsTool, { interval: `Givetian${dash}Famennian,Frasnian` });
+    expect(params(0).get('interval')).toBe('Givetian-Famennian,Frasnian');
+  });
+
+  it.each([
+    'Givetian - Famennian',
+    'Givetian,Famennian',
+    'Nemakit-Daldynian',
+    'Hedbergella sigali–H. delrioensis',
+    'Givetian–Famennian,Lancian',
+    'Givetian–Unknown',
+    'Givetian––Famennian',
+  ])('preserves %s verbatim', async (interval) => {
+    await runToolContract(searchCollectionsTool, { interval });
+    expect(params(0).get('interval')).toBe(interval);
+  });
 });
 
 describe('collection drilldown', () => {

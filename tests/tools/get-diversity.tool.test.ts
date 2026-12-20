@@ -18,6 +18,7 @@ import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initIntervalIndex } from '@/services/intervals/interval-index.js';
+import { normalizeDiversityBin } from '@/services/pbdb/pbdb-service.js';
 import type { DiversityBin, DiversityFilter } from '@/services/pbdb/types.js';
 import { expectMcpError } from '../helpers/expect-error.js';
 
@@ -244,6 +245,53 @@ describe('paleobiology_get_diversity', () => {
     expect(getDiversity).toHaveBeenCalledWith(
       expect.objectContaining({ lithology: 'carbonate,^bafflestone' }),
       expect.anything(),
+    );
+  });
+
+  it('preserves boundary components and distinguishes zero from unknown on both surfaces', async () => {
+    getDiversity.mockResolvedValue({
+      bins: [
+        normalizeDiversityBin({
+          interval_name: 'Campanian',
+          max_ma: 83.6,
+          min_ma: 72.2,
+          X_Ft: 71,
+          X_bL: 32,
+          X_FL: 246,
+          X_bt: 41,
+          sampled_in_bin: 378,
+          implied_in_bin: 31,
+          n_occs: 4804,
+        }),
+        normalizeDiversityBin({ interval_name: 'Santonian', max_ma: 85.7, min_ma: 83.6, X_FL: 0 }),
+      ],
+    });
+    const result = await runToolContract(getDiversityTool, {
+      base_name: 'Dinosauria',
+      resolution: 'age',
+    });
+    expect(result.structuredContent).toMatchObject({
+      bins: [
+        { singletons: 0 },
+        {
+          singletons: 246,
+          first_through: 71,
+          bottom_last: 32,
+          originations: 317,
+          extinctions: 278,
+          range_through: 41,
+        },
+      ],
+    });
+    expect(result.structuredContent).not.toHaveProperty('bins.0.first_through');
+    expect(result.structuredContent).not.toHaveProperty('bins.0.bottom_last');
+    const text = renderText(result.content);
+    expect(text).toContain('| singletons | first_through | bottom_last |');
+    expect(text).toContain(
+      '| Campanian | 83.6–72.2 | 378 | 31 | 317 | 278 | 41 | 4804 | 246 | 71 | 32 |',
+    );
+    expect(text).toContain(
+      '| Santonian | 85.7–83.6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | unknown | unknown |',
     );
   });
 

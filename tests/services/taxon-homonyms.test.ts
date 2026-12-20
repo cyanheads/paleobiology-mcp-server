@@ -116,9 +116,45 @@ it('lists the fig alone, independent of parent order and duplicate spellings', a
   expect(url.pathname).toMatch(/\/taxa\/list\.json$/);
   expect(Object.fromEntries(url.searchParams)).toEqual({
     match_name: 'Ficus',
+    rel: 'current',
     show: 'class,parent',
     vocab: 'com',
   });
+});
+
+it('requests current variants without replacing matched synonyms with accepted taxa', async () => {
+  const primary = {
+    oid: 'txn:328308',
+    nam: 'Proboscidea',
+    rnk: 13,
+    acc: 'txn:94230',
+    acn: 'Hemiptera',
+    acr: 13,
+  };
+  const order = { oid: 'txn:43230', nam: 'Proboscidea', rnk: 13 };
+  const genus = { oid: 'txn:103157', nam: 'Proboscidea', rnk: 5, noc: 0 };
+  const variant = { ...order, flg: 'V', rnk: 9, acr: 13 };
+  fetchMock.mockImplementation(async (input) => {
+    const params = new URL(String(input)).searchParams;
+    if (!params.has('match_name')) return Response.json({ records: [primary] });
+    const records =
+      params.get('rel') === 'current'
+        ? [primary, { ...order, flg: 'B' }, genus]
+        : [primary, order, variant, genus];
+    return Response.json({ records });
+  });
+  const result = await runToolContract(getTaxonTool, { name: 'Proboscidea' });
+  expect(result.structuredContent).toMatchObject({
+    taxon_no: 328308,
+    accepted_no: 94230,
+    homonyms: [
+      { taxon_no: 43230, rank: 'order' },
+      { taxon_no: 103157, rank: 'genus', occurrence_count: 0 },
+    ],
+  });
+  expect(textOf(result)).toContain('Proboscidea (taxon_no: 43230, order)');
+  expect(textOf(result)).toContain('Proboscidea (taxon_no: 103157, genus, 0 occ)');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 it('retains the matched subgenus and both genera, including a zero count', async () => {

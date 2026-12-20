@@ -62,6 +62,17 @@ describe('IntervalIndex', () => {
     expect(index.diversityCuts({ resolution: 'period', interval })?.finer).toBe(finer);
   });
 
+  it('applies the same cuts to copied ranges without inferring unknown spans', () => {
+    expect(
+      index.diversityCuts({ resolution: 'epoch', interval: 'Givetian – Famennian' }),
+    ).toMatchObject({
+      cuts: [{ name: 'Middle Devonian' }],
+    });
+    expect(
+      index.diversityCuts({ resolution: 'epoch', interval: 'Givetian – Lancian' }),
+    ).toBeUndefined();
+  });
+
   it('does not recommend a finer resolution when a full bin already fits or none can fit', () => {
     expect(
       index.diversityCuts({ resolution: 'epoch', interval: 'Givetian-Famennian' })?.finer,

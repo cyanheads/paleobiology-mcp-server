@@ -454,7 +454,8 @@ export class PbdbService {
         primary,
         this.get<unknown>(
           'taxa/list',
-          { match_name: args.name, show: 'class,parent', vocab: 'com' },
+          // Current spelling and rank per matched ID. 'accepted' would redirect synonyms.
+          { match_name: args.name, rel: 'current', show: 'class,parent', vocab: 'com' },
           ctx,
           'getTaxonHomonyms',
           {
@@ -962,9 +963,9 @@ export function normalizeTaxonStub(r: PbdbTaxonRecord): TaxonStub {
  * boundary-crosser → origination/extinction computation.
  */
 export function normalizeDiversityBin(r: PbdbDiversityRecord): DiversityBin {
-  const xFt = num(r.X_Ft) ?? 0;
-  const xBl = num(r.X_bL) ?? 0;
-  const xFl = num(r.X_FL) ?? 0;
+  const xFt = num(r.X_Ft);
+  const xBl = num(r.X_bL);
+  const xFl = num(r.X_FL);
   const xBt = num(r.X_bt) ?? 0;
   const interval = r.interval_name;
   const maxMa = num(r.max_ma);
@@ -977,17 +978,22 @@ export function normalizeDiversityBin(r: PbdbDiversityRecord): DiversityBin {
       'PBDB returned a diversity bin without its interval name or Ma boundaries.',
     );
   }
-  return {
+  const bin: DiversityBin = {
     interval,
     max_ma: maxMa,
     min_ma: minMa,
     sampled_in_bin: num(r.sampled_in_bin) ?? 0,
     implied: num(r.implied_in_bin) ?? 0,
-    originations: xFt + xFl,
-    extinctions: xBl + xFl,
+    originations: (xFt ?? 0) + (xFl ?? 0),
+    extinctions: (xBl ?? 0) + (xFl ?? 0),
     range_through: xBt,
     n_occurrences: num(r.n_occs) ?? 0,
   };
+  // Only the legacy totals treat missing counts as zero.
+  if (xFl !== undefined) bin.singletons = xFl;
+  if (xFt !== undefined) bin.first_through = xFt;
+  if (xBl !== undefined) bin.bottom_last = xBl;
+  return bin;
 }
 
 /**

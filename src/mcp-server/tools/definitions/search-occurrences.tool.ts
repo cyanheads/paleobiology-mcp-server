@@ -11,20 +11,24 @@
 
 import { type Context, tool, z } from '@cyanheads/mcp-ts-core';
 import {
+  assertValidIdentifier,
+  CANVAS_IDENTIFIER_REGEX,
   CanvasIdSchema,
   type CanvasInstance,
   type ColumnType,
   type DataCanvas,
 } from '@cyanheads/mcp-ts-core/canvas';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
-import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
+import { blankAsUnset, blankAsUnsetOpaque } from '@/mcp-server/tools/blank-as-unset.js';
 import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
 import {
   ClassificationSchema,
   fmtClassification,
 } from '@/mcp-server/tools/definitions/get-taxon.tool.js';
 import {
+  FormationFilterSchema,
   hasSearchFilter,
+  IntervalFilterSchema,
   occurrenceSelection,
   type SearchInput,
   selectionModifiers,
@@ -230,7 +234,7 @@ type OccurrenceRow = z.infer<typeof OccurrenceSchema>;
 
 export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
   title: 'paleobiology-mcp-server: search fossil occurrences',
-  description: `Search fossil occurrences by clade (base_name or base_id), taxonomic name with synonyms (taxon_name), recorded-name pattern (match_name), interval or max_ma/min_ma, modern geographic bounds, country, state, county, formation, lithology, environment, or collection_no. At least one filter is required. Formation matches PBDB stored names and preserves list/wildcard syntax; suffixes are not removed. Resolve uncertain taxon names with paleobiology_get_taxon. Rows carry modern lng/lat, reconstructed paleolng/paleolat, age, strata, classification, recorded abundance (abund_value and abund_unit when available), and source reference_no; keep the coordinate systems distinct. Every served page row is returned, with total matches and the offset that continues the page. With an explicit limit, a first page qualifies for SQL staging when more matches remain. With limit omitted, staging requires more than ${DEFAULT_STAGING_THRESHOLD} matches (or the deployment page cap if lower). When this deployment has DataCanvas enabled, a qualifying first page stages up to 50,000 occurrences on a canvas: use paleobiology_dataframe_describe for columns, then paleobiology_dataframe_query for SQL over the staged set. The notice distinguishes complete from partial coverage. Later offsets and complete pages stage nothing and leave any supplied canvas untouched.`,
+  description: `Search fossil occurrences by clade (base_name or base_id), taxonomic name with synonyms (taxon_name), recorded-name pattern (match_name), interval or max_ma/min_ma, modern geographic bounds, country, state, county, formation, lithology, environment, or collection_no. At least one filter is required. Formation matches PBDB stored names and preserves list/wildcard syntax; suffixes are not removed. Resolve uncertain taxon names with paleobiology_get_taxon. Rows carry modern lng/lat, reconstructed paleolng/paleolat, age, strata, classification, recorded abundance (abund_value and abund_unit when available), and source reference_no; keep the coordinate systems distinct. Every served page row is returned, with total matches and the offset that continues the page. With an explicit limit, a first page qualifies for SQL staging when more matches remain. With limit omitted, staging requires more than ${DEFAULT_STAGING_THRESHOLD} matches (or the deployment page cap if lower). When this deployment has DataCanvas enabled, a qualifying first page stages up to 50,000 occurrences on a canvas: use paleobiology_dataframe_describe for columns, then paleobiology_dataframe_query for SQL over the staged set. Use different table_name values with the same canvas_id to compare results until dropped or expired. The notice distinguishes complete from partial coverage. Later offsets and complete pages stage nothing and leave any supplied canvas untouched.`,
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     base_name: blankAsUnset(z.string().optional()).describe(
@@ -262,9 +266,7 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
         'Restrict to one collection (locality) by its PBDB collection_no — the fauna found together at that site. Take the id from a paleobiology_search_collections row to drill from a locality into its occurrences.',
       ),
     ...selectionModifiers,
-    interval: blankAsUnset(z.string().optional()).describe(
-      'Named geologic interval bounding the age, e.g. "Cretaceous" or "Maastrichtian". Takes precedence over max_ma and min_ma.',
-    ),
+    interval: IntervalFilterSchema,
     max_ma: z
       .number()
       .nonnegative()
@@ -314,9 +316,7 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
     environment: blankAsUnset(z.enum(ENVIRONMENTS).optional()).describe(
       'Depositional environment: "marine", "terrestrial", or "freshwater" (lacustrine + fluvial). Omit for all.',
     ),
-    formation: blankAsUnset(z.string().optional()).describe(
-      'Stored formation name or PBDB list/wildcard expression, passed unchanged; suffixes such as Formation are not removed.',
-    ),
+    formation: FormationFilterSchema,
     country: blankAsUnset(CountryFilterSchema.optional()).describe(
       'PBDB country/continent codes, comma-separated; ! excludes a list and ^ subtracts a code, e.g. NOA,^US.',
     ),
@@ -335,8 +335,11 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
       .describe(
         'Number of matching occurrences to skip before this page — page with limit by advancing offset. The response notice names the exact offset that reaches the next page.',
       ),
-    canvas_id: blankAsUnset(CanvasIdSchema.optional()).describe(
-      'Canvas id from a prior call to restage onto the same workspace. Used only when staging a first page: replaces the prior occurrence table atomically with a bounded matching set, without appending. Later offsets and complete pages leave the canvas untouched. Supply an explicit limit below the match count to stage sooner. Omit the id to start fresh.',
+    canvas_id: blankAsUnsetOpaque(CanvasIdSchema.optional()).describe(
+      'Reuse a canvas from a prior call. Staging a first page atomically replaces only the target table with a bounded matching set, without appending. Later offsets and complete pages leave the canvas untouched. Supply an explicit limit below the match count to stage sooner. Omit the id to start fresh.',
+    ),
+    table_name: blankAsUnsetOpaque(z.string().regex(CANVAS_IDENTIFIER_REGEX).optional()).describe(
+      'SQL table name for staged occurrences. Use letters, digits and underscores, starting with a letter or underscore, up to 63 characters. Avoid reserved words. Defaults to occurrences_<canvas_id> with hyphens replaced by underscores. Reusing a name replaces only that table, ignoring case.',
     ),
   }),
   output: SearchOccurrencesOutputSchema,
@@ -409,11 +412,12 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
       retryable: true,
       when: 'A first page qualifies for staging and no canvas_id was passed, but every canvas slot open to this caller is already taken.',
       recovery:
-        'Pass a canvas_id you already hold to replace its occurrence table, or narrow the matching set until it fits in the requested page.',
+        'Pass a canvas_id you already hold, choosing a distinct table_name to keep prior results, or narrow the matching set until it fits in the requested page.',
     },
   ],
 
   async handler(input, ctx) {
+    if (input.table_name !== undefined) assertValidIdentifier(input.table_name, 'table');
     if (!hasSearchFilter(input)) {
       throw ctx.fail(
         'missing_filter',
@@ -473,14 +477,22 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
     const { rows, meta } = page;
     const total = meta.recordsFound;
     ctx.enrich.total(total);
-    const selection = joinNotices(
-      ignoredFilterNotice(meta.warnings),
-      intervalPrecedenceNotice(input),
-      selectionNotice(filter, 'search', total),
-    );
+    const selection = (warnings = meta.warnings) =>
+      joinNotices(
+        ignoredFilterNotice(warnings),
+        intervalPrecedenceNotice(input),
+        selectionNotice(filter, 'search', total),
+      );
+    const inlineNotice = (...parts: (string | undefined)[]) =>
+      emitNotice(
+        ctx,
+        selection(),
+        ...parts,
+        input.table_name ? `This call did not stage table "${input.table_name}".` : undefined,
+      );
 
     if (rows.length === 0) {
-      emitNotice(ctx, selection, emptyPageNotice(input, total), pageLimit.notice);
+      inlineNotice(emptyPageNotice(input, total), pageLimit.notice);
       return { occurrences: [], spilled: false, row_count: 0 };
     }
 
@@ -492,7 +504,7 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
 
     if (!canvas || input.offset !== 0 || rows.length >= total || fitsDefaultStagingThreshold) {
       // Only a page that qualifies for staging touches a supplied canvas.
-      emitNotice(ctx, selection, continuation, pageLimit.notice);
+      inlineNotice(continuation, pageLimit.notice);
       ctx.log.info('Occurrence search', {
         shown,
         pulled: rows.length,
@@ -531,9 +543,7 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
           ![JsonRpcErrorCode.ServiceUnavailable, JsonRpcErrorCode.RateLimited].includes(err.code))
       )
         throw err;
-      emitNotice(
-        ctx,
-        selection,
+      inlineNotice(
         continuation,
         pageLimit.notice,
         timedOut
@@ -547,21 +557,18 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
       instance,
       set.rows,
       boundedCtx,
+      input.table_name,
     );
     const stagedTotal = set.meta.recordsFound;
     ctx.enrich.total(stagedTotal);
     emitNotice(
       ctx,
-      selection,
-      `Staged ${stagedCount} matching occurrences on canvas ${instance.canvasId} as table ` +
-        `"${tableName}" — ${shown} rendered inline; call paleobiology_dataframe_describe for ` +
-        'the table and column names, then paleobiology_dataframe_query to analyze the full staged ' +
-        'set with SQL (e.g. count by interval, group by formation).',
-      // Inline paging retains the page request's snapshot and counts only its rows.
-      ignoredFilterNotice(set.meta.warnings),
+      selection([...new Set([...(meta.warnings ?? []), ...(set.meta.warnings ?? [])])]),
+      `Staged ${stagedCount} matching occurrences on canvas ${instance.canvasId} as table "${tableName}" — ${shown} rendered inline; call paleobiology_dataframe_describe for the table and column names, then paleobiology_dataframe_query to analyze the full staged set with SQL (e.g. count by interval, group by formation).`,
       stagedCount < stagedTotal
         ? `This table contains ${stagedCount} of ${stagedTotal} matching occurrences, bounded at ${MAX_STAGED_OCCURRENCES}; it is a partial set. Narrow the filters for complete-set SQL.`
         : `The table contains all ${stagedCount} matching occurrences.`,
+      // Inline paging retains the page request's snapshot and counts only its rows.
       continuation,
       pageLimit.notice,
     );
@@ -648,11 +655,13 @@ async function stageOccurrences(
   instance: CanvasInstance,
   rows: Occurrence[],
   ctx: Context,
+  requestedName?: string,
 ): Promise<{ tableName: string; stagedCount: number }> {
   // The canvas id uses nanoid's URL-safe alphabet, which includes "-" — invalid
   // in an unquoted SQL identifier (the canvas rejects it). Map non-identifier
   // chars to "_" so the table name is always a legal identifier.
-  const tableName = `occurrences_${instance.canvasId.replace(/[^A-Za-z0-9_]/g, '_')}`;
+  const tableName =
+    requestedName ?? `occurrences_${instance.canvasId.replace(/[^A-Za-z0-9_]/g, '_')}`;
   try {
     const handle = await instance.registerTable(tableName, rows, {
       schema: OCCURRENCE_CANVAS_SCHEMA,
@@ -724,7 +733,7 @@ function emptyNotice(input: SearchInput): string {
   const selectors = Object.entries(input)
     .filter(
       ([key, value]) =>
-        !['limit', 'offset', 'canvas_id', 'timerule'].includes(key) &&
+        !['limit', 'offset', 'canvas_id', 'table_name', 'timerule'].includes(key) &&
         !(input.interval && (key === 'max_ma' || key === 'min_ma')) &&
         value !== undefined,
     )

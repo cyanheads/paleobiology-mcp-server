@@ -2,7 +2,7 @@
  * @fileoverview Tests for the shared blankAsUnset input wrapper — the one table of
  * cases for the mechanism (blank, whitespace-only, padded, absent, wrong-type
  * values; a defaulted enum), proof that the wrapper leaves the emitted JSON
- * Schema byte-identical at its own seam, and the tools/list regression: every
+ * Schema byte-identical at its own seam, and the tools/list regression: all
  * wrapped fields preserve their declared shapes and current descriptions.
  * Per-tool tests prove only the wiring.
  * @module tests/tools/blank-as-unset
@@ -11,7 +11,7 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
 import { describe, expect, it } from 'vitest';
-import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
+import { blankAsUnset, blankAsUnsetOpaque } from '@/mcp-server/tools/blank-as-unset.js';
 import { getDiversityTool } from '@/mcp-server/tools/definitions/get-diversity.tool.js';
 import { getTaxonTool } from '@/mcp-server/tools/definitions/get-taxon.tool.js';
 import { listIntervalsTool } from '@/mcp-server/tools/definitions/list-intervals.tool.js';
@@ -32,7 +32,12 @@ describe('blankAsUnset', () => {
     ['tabs and newlines', '\t\n ', undefined],
     ['an absent value', undefined, undefined],
     ['a real value', 'Dinosauria', 'Dinosauria'],
-    ['a padded real value, untrimmed', '  Hell Creek ', '  Hell Creek '],
+    ['a padded real value', '  Hell Creek ', 'Hell Creek'],
+    [
+      'a list with operators and interior spaces',
+      '\t!Hell  Creek,^Lance%  ',
+      '!Hell  Creek,^Lance%',
+    ],
   ])('reads %s as %s', (_label, value, expected) => {
     expect(optionalString.parse(value)).toBe(expected);
   });
@@ -48,11 +53,12 @@ describe('blankAsUnset', () => {
     expect(count.parse('  ')).toBe('genera');
     expect(count.parse(undefined)).toBe('genera');
     expect(count.parse('species')).toBe('species');
+    expect(count.parse(' species\n')).toBe('species');
     expect(count.safeParse('bogus').success).toBe(false);
   });
 
   it('still validates a real value against the inner pattern', () => {
-    const canvasId = blankAsUnset(CanvasIdSchema.optional());
+    const canvasId = blankAsUnsetOpaque(CanvasIdSchema.optional());
     expect(canvasId.parse('')).toBeUndefined();
     expect(canvasId.parse('abcde_1234')).toBe('abcde_1234');
     expect(canvasId.safeParse('not a canvas id').success).toBe(false);
@@ -71,9 +77,18 @@ describe('blankAsUnset', () => {
   });
 });
 
-/**
- * Expected advertised schemas of wrapped fields. No domain tool marks any field required.
- */
+const interval = {
+  description:
+    'Named geologic interval, e.g. "Maastrichtian". A comma list or hyphenated range spans the oldest through youngest named intervals. Unicode dashes also work between bundled international names, e.g. "Givetian–Famennian". Takes precedence over max_ma and min_ma.',
+  type: 'string',
+};
+const formation = {
+  description:
+    'Stored formation name, e.g. "Hell Creek". Trims surrounding whitespace and preserves comma lists, SQL wildcards and suffixes such as Formation, Group or Member. Include a suffix only when part of the stored name.',
+  type: 'string',
+};
+
+/** No domain tool marks any field required. */
 const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_search_occurrences: {
     base_name: {
@@ -96,16 +111,19 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
         'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
       type: 'string',
     },
-    interval: {
-      description:
-        'Named geologic interval bounding the age, e.g. "Cretaceous" or "Maastrichtian". Takes precedence over max_ma and min_ma.',
-      type: 'string',
-    },
+    interval,
+    formation,
     canvas_id: {
       description:
-        'Canvas id from a prior call to restage onto the same workspace. Used only when staging a first page: replaces the prior occurrence table atomically with a bounded matching set, without appending. Later offsets and complete pages leave the canvas untouched. Supply an explicit limit below the match count to stage sooner. Omit the id to start fresh.',
+        'Reuse a canvas from a prior call. Staging a first page atomically replaces only the target table with a bounded matching set, without appending. Later offsets and complete pages leave the canvas untouched. Supply an explicit limit below the match count to stage sooner. Omit the id to start fresh.',
       type: 'string',
       pattern: '^[A-Za-z0-9_-]{10}$',
+    },
+    table_name: {
+      description:
+        'SQL table name for staged occurrences. Use letters, digits and underscores, starting with a letter or underscore, up to 63 characters. Avoid reserved words. Defaults to occurrences_<canvas_id> with hyphens replaced by underscores. Reusing a name replaces only that table, ignoring case.',
+      type: 'string',
+      pattern: '^[A-Za-z_][A-Za-z0-9_]{0,62}$',
     },
     environment: {
       description:
@@ -120,16 +138,8 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
         'Clade-inclusive taxon filter — localities yielding this taxon or its descendants, e.g. "Dinosauria". PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id, never both.',
       type: 'string',
     },
-    interval: {
-      description:
-        'Named geologic interval bounding the age, e.g. "Maastrichtian". Takes precedence over max_ma and min_ma.',
-      type: 'string',
-    },
-    formation: {
-      description:
-        'Stored geologic formation name or PBDB list/wildcard expression, e.g. "Hell Creek"; passed unchanged, without stripping Formation, Group, or Member.',
-      type: 'string',
-    },
+    interval,
+    formation,
     lithology: {
       description: 'Lithology (rock type) to filter by, e.g. "sandstone".',
       type: 'string',
@@ -147,11 +157,8 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
         'Clade-inclusive taxon to count, e.g. "Dinosauria" or "Ammonoidea" — this taxon and all descendants. PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id (exactly one is required, never both).',
       type: 'string',
     },
-    interval: {
-      description:
-        'Named geologic interval bounding the span, e.g. "Mesozoic". Commas or dashes span the oldest through youngest named intervals. Takes precedence over max_ma and min_ma.',
-      type: 'string',
-    },
+    interval,
+    formation,
     lithology: {
       description:
         'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
@@ -194,6 +201,17 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
 };
 
 describe('tools/list input schemas of the wrapped fields', () => {
+  it('leaves nonblank canvas identifiers intact for validation', () => {
+    const schema = searchOccurrencesTool.input;
+    const filter = { base_name: 'Dinosauria' };
+    expect(schema.parse({ ...filter, canvas_id: '  ', table_name: '\t' })).toMatchObject({
+      canvas_id: undefined,
+      table_name: undefined,
+    });
+    expect(schema.safeParse({ ...filter, canvas_id: ' abcde_1234 ' }).success).toBe(false);
+    expect(schema.safeParse({ ...filter, table_name: ' theropods ' }).success).toBe(false);
+  });
+
   it.each([searchOccurrencesTool, searchCollectionsTool, getDiversityTool])(
     '$name advertises the same selection choices and treats blank strings as omitted',
     (tool) => {

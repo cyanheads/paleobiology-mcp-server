@@ -12,7 +12,9 @@ import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
 import {
+  FormationFilterSchema,
   hasSearchFilter,
+  IntervalFilterSchema,
   occurrenceSelection,
   selectionModifiers,
   selectionNotice,
@@ -127,9 +129,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
         'Filter to 1–10,000 PBDB collection IDs, such as collection_no values from paleobiology_search_occurrences. The first 1,000 distinct IDs are attempted in input order, with other filters narrowing the results. Page that batch before submitting remaining_collection_nos.',
       ),
     ...selectionModifiers,
-    interval: blankAsUnset(z.string().optional()).describe(
-      'Named geologic interval bounding the age, e.g. "Maastrichtian". Takes precedence over max_ma and min_ma.',
-    ),
+    interval: IntervalFilterSchema,
     max_ma: z
       .number()
       .nonnegative()
@@ -176,9 +176,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
       .describe(
         'Northern edge of the bounding box, decimal degrees (−90…90). Valid on its own — a lone latitude edge filters as a half-plane.',
       ),
-    formation: blankAsUnset(z.string().optional()).describe(
-      'Stored geologic formation name or PBDB list/wildcard expression, e.g. "Hell Creek"; passed unchanged, without stripping Formation, Group, or Member.',
-    ),
+    formation: FormationFilterSchema,
     country: blankAsUnset(CountryFilterSchema.optional()).describe(
       'PBDB country/continent codes, comma-separated; ! excludes a list and ^ subtracts a code, e.g. NOA,^US.',
     ),

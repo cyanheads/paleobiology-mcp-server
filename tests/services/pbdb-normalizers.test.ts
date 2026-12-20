@@ -221,6 +221,12 @@ describe('normalizeTaxonStub', () => {
 });
 
 describe('normalizeDiversityBin', () => {
+  it('retains partial turnover totals when only singletons are known', () => {
+    expect(
+      normalizeDiversityBin({ interval_name: 'Campanian', max_ma: 83.6, min_ma: 72.2, X_FL: 246 }),
+    ).toMatchObject({ originations: 246, extinctions: 246, range_through: 0 });
+  });
+
   it('computes originations (X_Ft + X_FL) and extinctions (X_bL + X_FL)', () => {
     const raw: PbdbDiversityRecord = {
       interval_no: '14',
@@ -238,6 +244,7 @@ describe('normalizeDiversityBin', () => {
     const b = normalizeDiversityBin(raw);
     expect(b.interval).toBe('Cretaceous');
     expect(b.originations).toBe(1276); // 0 + 1276
+    expect(b).toMatchObject({ singletons: 1276, first_through: 0, bottom_last: 52 });
     expect(b.extinctions).toBe(1328); // 52 + 1276
     expect(b.range_through).toBe(0);
     expect(b.sampled_in_bin).toBe(1328);
@@ -249,6 +256,9 @@ describe('normalizeDiversityBin', () => {
     const raw: PbdbDiversityRecord = { interval_name: 'Empty', max_ma: 10, min_ma: 5 };
     const b = normalizeDiversityBin(raw);
     expect(b.originations).toBe(0);
+    expect(b).not.toHaveProperty('first_through');
+    expect(b).not.toHaveProperty('bottom_last');
+    expect(b).not.toHaveProperty('singletons');
     expect(b.extinctions).toBe(0);
     expect(b.sampled_in_bin).toBe(0);
   });

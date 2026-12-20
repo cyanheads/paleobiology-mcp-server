@@ -5,12 +5,23 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { joinNotices } from '@/mcp-server/tools/pbdb-notices.js';
+import { normalizeIntervalRange } from '@/services/intervals/interval-index.js';
 import {
   ID_QUALITIES,
   type OccurrenceSelection,
   PRESERVATION_TYPES,
   TIME_RULES,
 } from '@/services/pbdb/types.js';
+
+/** PBDB applies the same named span to searches and diversity bins. */
+export const IntervalFilterSchema = blankAsUnset(z.string().optional()).describe(
+  'Named geologic interval, e.g. "Maastrichtian". A comma list or hyphenated range spans the oldest through youngest named intervals. Unicode dashes also work between bundled international names, e.g. "Givetian–Famennian". Takes precedence over max_ma and min_ma.',
+);
+
+/** A stored name can include a stratigraphic suffix. */
+export const FormationFilterSchema = blankAsUnset(z.string().optional()).describe(
+  'Stored formation name, e.g. "Hell Creek". Trims surrounding whitespace and preserves comma lists, SQL wildcards and suffixes such as Formation, Group or Member. Include a suffix only when part of the stored name.',
+);
 
 /** None of these modifiers satisfies PBDB's minimum selector requirement. */
 export const selectionModifiers = {
@@ -87,7 +98,7 @@ export function occurrenceSelection(input: SelectionInput): OccurrenceSelection 
   const filter: OccurrenceSelection = {};
   if (input.base_name) filter.baseName = input.base_name;
   if (input.base_id != null) filter.baseId = input.base_id;
-  if (input.interval) filter.interval = input.interval;
+  if (input.interval) filter.interval = normalizeIntervalRange(input.interval);
   if (input.max_ma != null) filter.maxMa = input.max_ma;
   if (input.min_ma != null) filter.minMa = input.min_ma;
   if (input.timerule) filter.timerule = input.timerule;

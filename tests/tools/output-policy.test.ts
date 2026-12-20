@@ -249,7 +249,7 @@ it('keeps canvas-cap failure typed and does not promise a smaller page avoids st
       data: {
         reason: 'canvas_capacity_exhausted',
         recovery: {
-          hint: 'Pass a canvas_id you already hold to replace its occurrence table, or narrow the matching set until it fits in the requested page.',
+          hint: 'Pass a canvas_id you already hold, choosing a distinct table_name to keep prior results, or narrow the matching set until it fits in the requested page.',
         },
       },
     },

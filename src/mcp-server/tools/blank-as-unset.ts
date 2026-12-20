@@ -19,8 +19,12 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 
-/** Map a blank or whitespace-only string to `undefined`, then validate with `schema`. */
+/** Trim scalar PBDB filters before validation, treating a blank as omitted. */
 export const blankAsUnset = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (typeof value === 'string' ? value.trim() || undefined : value), schema);
+
+/** Opaque handles must validate exactly as supplied unless the entire field is blank. */
+export const blankAsUnsetOpaque = <T extends z.ZodType>(schema: T) =>
   z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     schema,

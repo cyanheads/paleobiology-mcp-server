@@ -114,6 +114,174 @@ afterEach(async () => {
   await canvas.shutdown(context);
 });
 
+it('preserves a staging-only warning on both surfaces', async () => {
+  serve(fiveRexes);
+  vi.mocked(pbdb.getPbdbService().searchOccurrenceSet).mockResolvedValueOnce({
+    rows: fiveRexes,
+    meta: { recordsFound: 5, warnings: ['set warning'] },
+  });
+  const result = await runToolContract(searchOccurrencesTool, {
+    base_name: 'Dinosauria',
+    limit: 1,
+  });
+  expect(result.structuredContent).toMatchObject({
+    spilled: true,
+    notice: expect.stringContaining('set warning'),
+  });
+  expect(JSON.stringify(result.content)).toContain('set warning');
+});
+
+it('renders overlapping page and staging warnings once in first-seen order', async () => {
+  serve(fiveRexes, { recordsFound: 5, warnings: ['page only', 'shared'] });
+  vi.mocked(pbdb.getPbdbService().searchOccurrenceSet).mockResolvedValueOnce({
+    rows: fiveRexes,
+    meta: { recordsFound: 5, warnings: ['shared', 'set only', 'shared'] },
+  });
+  const result = await runToolContract(searchOccurrencesTool, {
+    base_name: 'Dinosauria',
+    limit: 1,
+  });
+  for (const surface of [result.structuredContent, result.content]) {
+    const wire = JSON.stringify(surface);
+    expect(wire.match(/shared/g)).toHaveLength(1);
+    expect(wire.match(/Correct or remove the named value/g)).toHaveLength(1);
+    expect(wire).toContain('page only; shared; set only');
+  }
+});
+
+it('keeps distinct named tables through case-insensitive replacement, rollback and drop', async () => {
+  await capCanvasesAt(1);
+  serve(wideRows(5));
+  const search = { base_name: 'Tyrannosaurus', limit: 1 };
+  const first = await runToolContract(searchOccurrencesTool, { ...search, table_name: 'Rex' });
+  const canvas_id = CanvasIdSchema.parse(
+    searchOccurrencesTool.output.parse(first.structuredContent).canvas_id,
+  );
+  expect(first.structuredContent).toMatchObject({ table_name: 'Rex', row_count: 5 });
+  expect(JSON.stringify(first.content)).toContain('Rex');
+  const compare = 'SELECT COUNT(*) AS n FROM Rex JOIN other USING (occurrence_no)';
+  serve(wideRows(3));
+  const second = await runToolContract(searchOccurrencesTool, {
+    ...search,
+    canvas_id,
+    table_name: 'other',
+  });
+  expect(second.structuredContent).toMatchObject({ table_name: 'other', row_count: 3 });
+  const listed = await runToolContract(dataframeDescribeTool, { canvas_id });
+  expect(listed.structuredContent).toMatchObject({
+    tables: expect.arrayContaining([
+      expect.objectContaining({ name: 'Rex', row_count: 5 }),
+      expect.objectContaining({ name: 'other', row_count: 3 }),
+    ]),
+  });
+  expect(JSON.stringify(listed.content)).toContain('other');
+  const joined = await runToolContract(dataframeQueryTool, { canvas_id, sql: compare });
+  expect(joined.structuredContent).toMatchObject({ rows: [{ n: '3' }] });
+  expect(JSON.stringify(joined.content)).toContain('3');
+
+  serve([...wideRows(2), { occurrence_no: null as never }]);
+  const replace = { ...search, canvas_id, table_name: 'rex' };
+  const failed = await runToolContract(searchOccurrencesTool, replace);
+  expect(failed.isError).toBe(true);
+  expect(await query(canvas_id, compare)).toMatchObject({ rows: [{ n: '3' }] });
+  serve(wideRows(2));
+  const replaced = await runToolContract(searchOccurrencesTool, replace);
+  expect(replaced.structuredContent).toMatchObject({ table_name: 'rex', row_count: 2 });
+  expect(await query(canvas_id, compare)).toMatchObject({ rows: [{ n: '2' }] });
+  const dropped = await runToolContract(dataframeDropTool, { canvas_id, table_name: 'rex' });
+  expect(dropped.structuredContent).toMatchObject({ dropped: true });
+  expect(JSON.stringify(dropped.content)).toContain('rex');
+  expect(await query(canvas_id, 'SELECT COUNT(*) AS n FROM other')).toMatchObject({
+    rows: [{ n: '3' }],
+  });
+  expect(canvas.countForTenant(context)).toBe(1);
+});
+
+it.each([
+  {
+    mode: 'empty',
+    count: 0,
+    offset: 0,
+    limit: 1,
+    hint: 'No occurrences matched base_name=Dinosauria.',
+  },
+  { mode: 'past end', count: 2, offset: 3, limit: 1, hint: 'Offset 3 is past the end' },
+  { mode: 'complete', count: 2, offset: 0, limit: 2 },
+  { mode: 'later', count: 3, offset: 1, limit: 1, hint: 'Advance offset to 2' },
+  { mode: 'below threshold', count: 30, offset: 0, hint: 'Advance offset to 25' },
+  { mode: 'disabled', count: 2, offset: 0, limit: 1, hint: 'Advance offset to 1' },
+  { mode: 'timeout', count: 2, offset: 0, limit: 1, hint: 'PBDB timed out' },
+  { mode: 'unavailable', count: 2, offset: 0, limit: 1, hint: 'Retry this first page' },
+])(
+  'discloses a named table left unstaged ($mode)',
+  async ({ mode, count, offset, limit, hint }) => {
+    serve(wideRows(count), { recordsFound: count, warnings: ['page warning'] });
+    if (mode === 'disabled') setCanvas(undefined);
+    const acquire = vi.spyOn(canvas, 'acquire');
+    const stage = vi.mocked(pbdb.getPbdbService().searchOccurrenceSet);
+    const fallback = mode === 'timeout' || mode === 'unavailable';
+    if (fallback) {
+      const code =
+        mode === 'timeout' ? JsonRpcErrorCode.Timeout : JsonRpcErrorCode.ServiceUnavailable;
+      stage.mockRejectedValueOnce(new McpError(code, mode));
+    }
+    const result = await runToolContract(searchOccurrencesTool, {
+      base_name: 'Dinosauria',
+      table_name: 'target',
+      offset,
+      limit,
+    });
+    expect(result.structuredContent).toMatchObject({ spilled: false });
+    expect(result.structuredContent).not.toHaveProperty('table_name');
+    expect(result.structuredContent).not.toHaveProperty('canvas_id');
+    for (const surface of [result.structuredContent, result.content]) {
+      const wire = JSON.stringify(surface);
+      expect(wire).toContain('did not stage table');
+      expect(wire).toContain('target');
+      expect(wire).toContain('page warning');
+      if (hint) expect(wire).toContain(hint);
+    }
+    expect(acquire).toHaveBeenCalledTimes(fallback ? 1 : 0);
+    expect(stage).toHaveBeenCalledTimes(fallback ? 1 : 0);
+    expect(canvas.countForTenant(context)).toBe(0);
+  },
+);
+
+it('checks table names and selectors before PBDB or canvas acquisition', async () => {
+  serve(fiveRexes);
+  const acquire = vi.spyOn(canvas, 'acquire');
+  const search = { base_name: 'Dinosauria', limit: 1 };
+  for (const table_name of ['9abc', 'has-dash', ' padded ', 'abc\n', 'A'.repeat(64)]) {
+    expect(searchOccurrencesTool.input.safeParse({ ...search, table_name }).success).toBe(false);
+  }
+  const reserved = await runToolContract(searchOccurrencesTool, {
+    ...search,
+    table_name: 'SeLeCt',
+  });
+  expect(reserved.structuredContent).toMatchObject({
+    error: {
+      data: {
+        reason: 'identifier_reserved',
+        recovery: { hint: expect.stringContaining('SQL keyword') },
+      },
+    },
+  });
+  expect(JSON.stringify(reserved.content)).toContain('SQL keyword');
+  const missing = await runToolContract(searchOccurrencesTool, { table_name: 'only_table' });
+  expect(missing.structuredContent).toMatchObject({
+    error: { data: { reason: 'missing_filter' } },
+  });
+  expect(pbdb.getPbdbService().searchOccurrences).not.toHaveBeenCalled();
+  expect(acquire).not.toHaveBeenCalled();
+  const name = `_${'A'.repeat(62)}`;
+  const valid = await runToolContract(searchOccurrencesTool, { ...search, table_name: name });
+  expect(valid.structuredContent).toMatchObject({ table_name: name });
+  const blank = await runToolContract(searchOccurrencesTool, { ...search, table_name: '  ' });
+  expect(blank.structuredContent).toMatchObject({
+    table_name: expect.stringMatching(/^occurrences_/),
+  });
+});
+
 it.each([true, false])(
   'keeps the same selection on page and set (staging success=%s)',
   async (success) => {
@@ -619,7 +787,7 @@ describe('SQL over staged occurrence data', () => {
 
 describe('canvas cap recovery (#35)', () => {
   const CAP_RECOVERY =
-    'Pass a canvas_id you already hold to replace its occurrence table, or narrow the matching set until it fits in the requested page.';
+    'Pass a canvas_id you already hold, choosing a distinct table_name to keep prior results, or narrow the matching set until it fits in the requested page.';
 
   it('names only levers that work here when a spilling page meets the canvas cap', async () => {
     await capCanvasesAt(1);

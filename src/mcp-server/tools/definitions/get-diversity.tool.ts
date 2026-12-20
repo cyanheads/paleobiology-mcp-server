@@ -11,6 +11,8 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
 import {
+  FormationFilterSchema,
+  IntervalFilterSchema,
   occurrenceSelection,
   selectionModifiers,
   selectionNotice,
@@ -55,15 +57,28 @@ const BinSchema = z
       ),
     range_through: z
       .number()
-      .describe('Taxa whose range crosses both boundaries of this bin (present before and after).'),
+      .describe(
+        'Taxa whose range crosses both boundaries of this bin (present before and after). Defaults to zero when PBDB omits X_bt.',
+      ),
     n_occurrences: z.number().describe('Total fossil occurrences counted in this bin.'),
+    singletons: z.number().optional().describe('Taxa found only in this bin (X_FL).'),
+    first_through: z
+      .number()
+      .optional()
+      .describe('Taxa first appearing in this bin and crossing its younger boundary (X_Ft).'),
+    bottom_last: z
+      .number()
+      .optional()
+      .describe('Taxa crossing the older boundary and last appearing in this bin (X_bL).'),
   })
-  .describe('One diversity bin (a single geologic interval) with turnover counts.');
+  .describe(
+    'One diversity bin (a single geologic interval) with turnover counts. Origination and extinction totals treat missing components as zero.',
+  );
 
 export const getDiversityTool = tool('paleobiology_get_diversity', {
   title: 'paleobiology-mcp-server: diversity through time',
   description:
-    'Compute a diversity / origination / extinction curve for a clade across geologic time, binned by period, epoch, or age — answers "plot dinosaur genus diversity across the Mesozoic." Pass a clade-inclusive base_name (or base_id, the same clade by resolved taxon id — exactly one of the two) and bound the span by a named interval (e.g. "Mesozoic") or a max_ma/min_ma range; choose what to count (genera, species, or families) and the bin resolution. The full bin set returns inline — a diversity series is a bounded set of geologic intervals — so you read the curve, the turnover, and the per-bin origination/extinction directly. Counts reflect SAMPLED diversity, biased by collection effort and rock availability, not true past diversity.',
+    'Compute a diversity / origination / extinction curve for a clade across geologic time, binned by period, epoch, or age — answers "plot dinosaur genus diversity across the Mesozoic." Pass a clade-inclusive base_name (or base_id, the same clade by resolved taxon id — exactly one of the two) and bound the span by a named interval (e.g. "Mesozoic") or a max_ma/min_ma range; choose what to count (genera, species, or families) and the bin resolution. All bins return inline with turnover totals and available Foote counts (singletons, first_through, bottom_last and range_through). Counts reflect SAMPLED diversity, biased by collection effort and rock availability, not true past diversity.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     base_name: blankAsUnset(z.string().optional()).describe(
@@ -102,9 +117,7 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     county: blankAsUnset(z.string().optional()).describe(
       'Recorded county name, e.g. "Brewster". Pair with state and country to distinguish repeated names.',
     ),
-    formation: blankAsUnset(z.string().optional()).describe(
-      'Stored formation name, e.g. "Hell Creek"; comma lists and SQL wildcards are passed unchanged. Do not append Formation unless it is part of the stored name.',
-    ),
+    formation: FormationFilterSchema,
     lithology: blankAsUnset(z.string().optional()).describe(
       'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
     ),
@@ -139,9 +152,7 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
       .describe(
         'Northern latitude edge in degrees; valid alone as a half-plane. PBDB normalizes inverted latitude bounds.',
       ),
-    interval: blankAsUnset(z.string().optional()).describe(
-      'Named geologic interval bounding the span, e.g. "Mesozoic". Commas or dashes span the oldest through youngest named intervals. Takes precedence over max_ma and min_ma.',
-    ),
+    interval: IntervalFilterSchema,
     max_ma: z
       .number()
       .nonnegative()
@@ -313,11 +324,11 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
       ];
     }
     const header =
-      '| interval | age (Ma) | sampled | implied | originations | extinctions | range-through | occurrences |';
-    const sep = '| --- | --- | --- | --- | --- | --- | --- | --- |';
+      '| interval | age (Ma) | sampled | implied | originations | extinctions | range-through | occurrences | singletons | first_through | bottom_last |';
+    const sep = '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |';
     const rows = result.bins.map(
       (b) =>
-        `| ${oneLine(b.interval)} | ${b.max_ma}–${b.min_ma} | ${b.sampled_in_bin} | ${b.implied} | ${b.originations} | ${b.extinctions} | ${b.range_through} | ${b.n_occurrences} |`,
+        `| ${oneLine(b.interval)} | ${b.max_ma}–${b.min_ma} | ${b.sampled_in_bin} | ${b.implied} | ${b.originations} | ${b.extinctions} | ${b.range_through} | ${b.n_occurrences} | ${b.singletons ?? 'unknown'} | ${b.first_through ?? 'unknown'} | ${b.bottom_last ?? 'unknown'} |`,
     );
     return [
       {

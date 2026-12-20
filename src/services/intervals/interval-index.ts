@@ -16,6 +16,16 @@ import { INTERNATIONAL_INTERVALS, SNAPSHOT_GENERATED } from './time-scale-data.j
 /** Normalize an interval name for case-insensitive lookup. */
 const norm = (s: string): string => s.trim().toLowerCase();
 
+const RANGE_DASH = /[\u2010-\u2015\u2212]/gu;
+
+/** Regional names may contain real dashes. Rewrite only complete international spans. */
+export function normalizeIntervalRange(names: string): string {
+  const normalized = names.replace(RANGE_DASH, '-');
+  if (normalized === names) return names;
+  const index = getIntervalIndex();
+  return !index.byName(names) && index.namedSpan(normalized) ? normalized : names;
+}
+
 /**
  * Oldest-first comparator (descending `max_ma`). Ties — a period and its older
  * epoch share a bottom boundary — keep snapshot order, which nests the coarser
@@ -77,7 +87,7 @@ export class IntervalIndex {
   }
 
   /** PBDB uses the outermost edges of all named intervals, even when the list has gaps. */
-  private namedSpan(names: string) {
+  namedSpan(names: string) {
     let maxMa = -Infinity;
     let minMa = Infinity;
     // Resolve each name as it ends so an unknown interval can stop a long list immediately.
@@ -98,7 +108,9 @@ export class IntervalIndex {
    * bundled scale. A regional name supersedes numeric bounds just like a known name.
    */
   diversityCuts(filter: Pick<DiversityFilter, 'interval' | 'maxMa' | 'minMa' | 'resolution'>) {
-    const span = filter.interval ? this.namedSpan(filter.interval) : filter;
+    const span = filter.interval
+      ? this.namedSpan(filter.interval.replace(RANGE_DASH, '-'))
+      : filter;
     if (!span) return;
     const { maxMa, minMa } = span;
     if (maxMa === undefined && minMa === undefined) return;
@@ -147,8 +159,7 @@ export class IntervalIndex {
 
   /** All intervals, optionally restricted to one level. Sorted oldest-first. */
   all(level?: IntervalLevel): Interval[] {
-    const items = level ? this.intervals.filter((iv) => iv.level === level) : [...this.intervals];
-    return items.sort(oldestFirst);
+    return this.filter(level ? { level } : {});
   }
 }
 
