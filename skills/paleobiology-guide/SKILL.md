@@ -4,7 +4,7 @@ description: Use paleobiology_* tools to investigate fossil assemblages, compare
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.3"
+  version: "1.4"
 ---
 
 ## Scope
@@ -35,15 +35,17 @@ Resolve the lineage with `paleobiology_get_taxon`, inspect the matched and accep
 
 **Locality and fauna.** From occurrence rows, collect distinct `collection_no` values and send them as an array to `paleobiology_search_collections` for locality, rock, and reconstruction context. Finish paging the attempted IDs before submitting `remaining_collection_nos` with the same filters and offset 0. To find the fauna at one locality, pass its single `collection_no` to `paleobiology_search_occurrences`. Pair state names with a country and county names with a state and country. An empty result can reflect missing locality metadata. For an entire named formation's assemblage, search occurrences by formation directly rather than treating one locality as representative. Keep collection counts, occurrence counts, and distinct accepted-taxon counts separate.
 
-**Time windows.** Use a named interval or numeric bounds on occurrence, locality, and diversity searches. If you supply both, PBDB applies the named interval. Interval lookup returns intervals with positive-duration overlap for a nonzero-width window; an explicit point query includes intervals meeting at that point. Do not turn a boundary lookup into an extra full stage in an analysis. Preserve the returned interval source and snapshot version when citing chronology.
+**Time windows.** Use a named interval or numeric bounds on occurrence, locality, and diversity searches. A range or comma list includes the intervening time. Run separate calls for disjoint windows. If interval lookup reports a match excluded by level or age, retry with the name alone. If you supply both, PBDB applies the named interval. Interval lookup returns intervals with positive-duration overlap for a nonzero-width window; an explicit point query includes intervals meeting at that point. Do not turn a boundary lookup into an extra full stage in an analysis. Preserve the returned interval source and snapshot version when citing chronology.
 
 **Comparing a curve with occurrence records.** Carry the same `preservation`, `id_quality`, and `timerule` into both requests. Select `preservation: ["regular"]` to exclude trace and form taxa. At a locality without a clade filter, `n_occs` still counts the whole collection. Use occurrence search for the number matching the modifiers. PBDB drops partial diversity bins under every rule. Widen a cut window to the reported edges or choose a finer resolution that fits, such as `age` for Frasnian. When replacing a named window with Ma bounds, remove `interval`. A nonzero `imprecise_time` can persist even at aligned edges.
+
+**Turnover.** Use `first_through`, `bottom_last` and `singletons` directly. If a required count is missing, leave the estimate unknown. Origination and extinction totals treat missing components as zero. When PBDB omits X_bt, `range_through` also defaults to zero. Verify a zero against PBDB before relying on it. A taxon can cross both boundaries without a sample in the bin, so subtracting from `sampled_in_bin` can give a wrong count.
 
 **Recorded names.** For a historical spelling, use `match_name` on occurrence search. `taxon_name` also includes synonyms. Use `base_id` for the accepted clade when comparing the same lithology across occurrences, localities, and diversity.
 
 **Canvas analysis.** With `limit` omitted, automatic staging starts above 100 matches or the deployment page cap, whichever is lower. To stage a smaller set for SQL, request an explicit first-page `limit` below the match count. Staging reads up to 50,000 matching rows from the beginning of the same filtered set. The inline page remains the requested page; later-offset and complete-page calls do not acquire another whole set. If optional staging is unavailable, use the disclosed inline page and pagination rather than assuming a usable canvas exists.
 
-Call `paleobiology_dataframe_describe` with the returned `canvas_id` for table and column names before writing SQL, then `paleobiology_dataframe_query` with a read-only query. Passing the same `canvas_id` to another staging search replaces its occurrence table; it does not append or preserve a second result beside it. The table expires with the canvas, so reacquire the source data after expiry.
+Call `paleobiology_dataframe_describe` with the returned `canvas_id` for table and column names before writing SQL, then `paleobiology_dataframe_query` with a read-only query. To compare two selections, stage the first with a distinct `table_name`, then pass its `canvas_id` and a different name to the second search. Check that both calls returned a handle and compare their coverage notices before joining the tables. Reusing a name, including a case variant, replaces that table. Omitting the name targets the generated default table. If `paleobiology_dataframe_drop` is available, use the current spelling from the table list. Reacquire the source data after the canvas expires.
 
 If the page or staging fetch times out, narrow by interval, region or a lower-rank clade. A returned page without a handle still supports paging. After a failed replacement, a reused canvas can contain the previous result.
 

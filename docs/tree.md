@@ -1,6 +1,6 @@
 # paleobiology-mcp-server - Directory Structure
 
-Generated on: 2026-12-12 17:32:22
+Generated on: 2026-12-20 01:47:23
 
 ```text
 paleobiology-mcp-server/
@@ -250,6 +250,7 @@ paleobiology-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

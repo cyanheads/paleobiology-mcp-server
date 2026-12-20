@@ -16,7 +16,7 @@ and when life existed across ~540 million years. Keyless, CC0 1.0.
 
 | Tool | Summary | readOnlyHint | openWorldHint | Key inputs | Output shape |
 |---|---|---|---|---|---|
-| `paleobiology_search_occurrences` | Fossil occurrences by taxon, time, geography, formation, and environment. First-page spill stages a bounded matching set. | `true` | `true` | `base_name` \| `base_id` \| `taxon_name` \| `match_name`, `collection_no`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `preservation`, `id_quality`, `timerule`, `limit` (default 25, capped inline), `offset`, `canvas_id` | `{ occurrences[], spilled, canvas_id?, table_name?, row_count }` + enrichment `totalCount`, `notice?` |
+| `paleobiology_search_occurrences` | Fossil occurrences by taxon, time, geography, formation, and environment. First-page spill stages a bounded matching set. | `true` | `true` | `base_name` \| `base_id` \| `taxon_name` \| `match_name`, `collection_no`, `interval` \| (`max_ma`, `min_ma`), longitude/latitude bounds, `country`, `state`, `county`, `formation`, `lithology`, `environment`, `preservation`, `id_quality`, `timerule`, `limit` (default 25, capped inline), `offset`, `canvas_id`, `table_name` | `{ occurrences[], spilled, canvas_id?, table_name?, row_count }` + enrichment `totalCount`, `notice?` |
 | `paleobiology_get_taxon` | Matched taxon record, accepted identity and status, classification, range, and optional children. | `true` | `true` | `name` \| `taxon_no`, `show_children` (default false), `children_offset` | `{ taxon_no, name, rank, reference_no?, accepted_no, accepted_name, accepted_rank, status?, classification, parent_no?, first_appearance, last_appearance, occurrence_count?, homonyms?, children?, children_offset?, children_truncated? }` |
 | `paleobiology_get_diversity` | Selected-set diversity and first/last appearances, with edge-bin and extant-policy notices. | `true` | `true` | `base_name` \| `base_id`, `count` (genera/species/families), `resolution` (period/epoch/age), `interval` \| (`max_ma`, `min_ma`), `country`, `state`, `county`, `formation`, `lithology`, `environment`, `preservation`, `id_quality`, longitude/latitude bounds, `recent` (default false), `timerule` (`major`, `contain`, `overlap`) | `{ bins[], summary? }` plus time-rule and selection notices |
 | `paleobiology_list_intervals` | The geologic time scale: eons→ages with absolute-age boundaries (Ma) and nesting. Reference lookup that grounds every temporal filter; translates "Late Cretaceous" ↔ "100.5–66.0 Ma". Browsing and every international-scale name come from the bundled PBDB international snapshot with no upstream call; a name outside it (`Late Maastrichtian`, `Lancian`) costs one PBDB lookup across the other scales. | `true` | `true` | `name` (substring match against the snapshot, exact match upstream), `min_ma` (≥0), `max_ma` (≥0), `level` (enum: `"eon"` \| `"era"` \| `"period"` \| `"epoch"` \| `"age"`) | `{ intervals[{ …, scale? }], source, snapshot_version }` |
@@ -54,7 +54,7 @@ tables/columns so the agent can discover names before writing SQL), and
 
 Resources are supplementary (many clients are tool-only). All three are read-only, stable-URI,
 useful-as-injectable-context lookups whose data is fully reachable through the tool surface.
-`occurrence_no` and `taxon_no` are bare integers obtained from
+`occurrence_no` and `taxon_no` are positive decimal integers up to `Number.MAX_SAFE_INTEGER`. Leading zeros are allowed. Take them from
 `paleobiology_search_occurrences` / `paleobiology_get_taxon` output respectively;
 `reference_no` comes from occurrence, collection, or matched taxon records.
 
@@ -230,6 +230,9 @@ interface DiversityBin {
   implied: number;                // dib — experimental estimate of additional taxa from imprecise identifications
   originations: number;           // X_Ft + X_FL — taxa first appearing in this bin (new FADs + bin-only singletons)
   extinctions: number;            // X_bL + X_FL — taxa last appearing in this bin (LADs + bin-only singletons)
+  singletons?: number;            // X_FL — first and last appearances in this bin
+  first_through?: number;         // X_Ft — first appearance here, crosses the top
+  bottom_last?: number;           // X_bL — crosses the bottom, last appearance here
   range_through: number;          // X_bt — taxa whose range crosses both bin boundaries (present before and after)
   n_occurrences: number;          // noc — total occurrence count in bin
 }
@@ -305,8 +308,8 @@ with mostly-regional rows and go stale; documenting the international-only scope
 row → lookup chain broken, since occurrence and collection rows routinely report names from the
 sub-stage and regional scales. So the snapshot still answers browsing and every name it carries
 with no request, and only a name it does not carry at all reaches PBDB. A name the snapshot knows
-that is excluded by a `level`/Ma filter is a bundled answer, not a miss — the handler re-checks the
-name alone before deciding to reach out, so the offline guarantee holds on every known name.
+is resolved before applying `level` or Ma bounds. If those filters exclude every candidate,
+return an empty list with the source, snapshot version and a notice listing the names, levels and bounds. The same exclusion rule applies to a live PBDB match.
 An unreachable PBDB surfaces as `interval_lookup_unavailable` (retryable), never as
 `interval_not_found`: telling an agent a real interval does not exist is worse than telling it
 to retry.
@@ -423,7 +426,7 @@ combining their records; shared name text does not establish a shared taxonomic 
 
 ## Design Decisions
 
-- **Disambiguate at lookup.** A literal name starts one parallel `taxa/list` check with `match_name`, bounded by 1.5 seconds and the configured timeout. Match by taxon ID and discard nested namesake subgenera. Keep the primary answer and flag an incomplete check if the list fails. An ID, qualified name, list or pattern skips the check. Searches can combine homonyms, so callers should resolve an alternative by ID and pass its accepted ID as `base_id`.
+- **Disambiguate at lookup.** A literal name starts one parallel `taxa/list` check with `match_name` and `rel=current`. This keeps historical spellings searchable while returning the current variant of each matched ID, including synonyms. The check is bounded by 1.5 seconds and the configured timeout. Match by taxon ID and discard nested namesake subgenera. Keep the primary answer and flag an incomplete check if the list fails. An ID, qualified name, list or pattern skips the check. Searches can combine homonyms, so callers should resolve an alternative by ID and pass its accepted ID as `base_id`.
 - **Select before paging.** PBDB applies `preservation` as `pres`, `id_quality` as `idqual`, and `timerule` to occurrences, staged rows, localities and diversity. Defaults stay off the wire. The modifiers alone cannot start a search. Locality `n_occs` counts all records at a matching locality unless the query includes a clade. With a clade it counts records that also match the modifiers.
 - **Use complete diversity bins.** PBDB applies the time rule again within each bin and omits partial bins. Compare only the effective window against the bundled scale. Named lists span their outer edges and supersede numeric bounds. A regional or unknown name leaves the cuts unknown. Offer wider bounds and, for empty spans, a finer resolution only if a full subdivision fits. Leave all counters intact because `imprecise_time` can include other exclusions.
 - **Retain recorded abundance.** Request the `abund` output block on occurrence lists and single records without filtering unmeasured rows. Nullable `VARCHAR` columns preserve categories, precision and units even if the first measured row falls beyond the preview.
@@ -436,14 +439,18 @@ combining their records; shared name text does not establish a shared taxonomic 
 - **Readable vocabulary except where it loses identity.** Taxon lookups use compact records
   because readable by-ID responses can substitute accepted rank for matched rank. The
   adapter preserves both; other endpoints retain `vocab=pbdb`.
-- **Formation matching stays upstream-native.** Pass `formation` unchanged, including lists
+- **Formation matching stays upstream-native.** Trim outer whitespace from `formation` and preserve lists
   and wildcards. Replacing it with a `strat` expression changes the matched records. Country
   filters normalize token case/whitespace while preserving PBDB inclusion, exclusion, and
   subtraction syntax.
 - **Diversity turnover is selected-set evidence.** Originations/extinctions are first/last
   appearances in the selected occurrences. Always disclose possible edge-bin truncation.
+  Use PBDB’s boundary-crossing components directly because range-through taxa may lack a sample
+  in the bin. Preserve reported zeros. Omit missing components and label them unknown in text.
+  Originations and extinctions retain the existing zero contribution for absent components.
   `recent` defaults to false to preserve fossil-only calls; true extends known extant ranges
   to the present but does not resolve other selection-boundary effects.
+- **Interval ranges.** Normalize Unicode dashes to hyphens for occurrence, collection and diversity selection only when all endpoints resolve on the bundled scale. Leave whole names and unresolved expressions intact because regional names can contain dashes. Use the same expression for PBDB and the partial-bin check.
 - **Interval windows require positive-duration overlap.** A window should not include an
   adjacent stage merely because their boundaries meet. Explicit point queries remain inclusive.
 - **Bundle PBDB’s international time scale.** PBDB uses these boundaries to filter occurrences and
@@ -504,11 +511,11 @@ combining their records; shared name text does not establish a shared taxonomic 
 - **A blank optional string is unset.** Form-based clients send every optional field, `""` for
   the empty ones; the framework deletes a `null` at an optional key but leaves `""`. A blank
   that counts as supplied trips the `missing_filter` / conflicting-selector guards, fails enum
-  validation, or reaches PBDB as a real value. One shared wrapper
-  (`src/mcp-server/tools/blank-as-unset.ts`) maps a blank or whitespace-only string to
+  validation, or reaches PBDB as a real value. The input preprocessing in
+  `src/mcp-server/tools/blank-as-unset.ts` maps a blank or whitespace-only string to
   `undefined` before the field's schema runs, on the optional string and enum inputs of the five
   filter-taking domain tools (every one but `paleobiology_get_references`); a defaulted enum keeps its `.default()` inside the wrapper so a blank still gets
-  the default. The wrapper is invisible in `tools/list` and no `.describe()` mentions blanks — the
+  the default. Trim nonblank scalar filters before validation. Validate nonblank `canvas_id` and `table_name` exactly as supplied. The wrapper is invisible in `tools/list` and no `.describe()` mentions blanks — the
   blank is tolerated, not offered as input. Number fields stay unwrapped: the schema already
   rejects `""` there, and wrapping one would cost it the framework's `"3"` → `3` repair.
 - **`environment` is a coarse enum, not a free string.** PBDB's `envtype` accepts a limited
@@ -541,7 +548,11 @@ combining their records; shared name text does not establish a shared taxonomic 
   and registration share a 55-second deadline. A staging fetch timeout leaves the page usable and suggests a narrower selection. Temporary availability and rate-limit failures with time remaining suggest retrying the first page. Caller cancellation propagates. Invalid
   canvas IDs and capacity errors stay typed failures. A failed registration cleans up a
   newly minted canvas; on reuse, the provider transaction preserves the previous committed
-  table. Successful reuse replaces the deterministic occurrence table, never appends.
+  table. By default, staging targets `occurrences_<canvas_id>` with hyphens replaced by
+  underscores. An explicit `table_name` must pass the canvas identifier pattern and reserved-word
+  check before acquisition. Distinct names coexist. Reusing a name replaces only that table
+  atomically, ignoring case. Drop takes its current spelling and leaves the canvas slot occupied.
+  An inline-only success with an explicit name says the table was not staged.
 - **Truncation disclosure, driven by the real total.** Both list searches send `rowcount` and
   read `records_found`, so `ctx.enrich.total(n)` carries the upstream match count and the
   partial-set disclosure names the exact remainder. Collections are truncated when
@@ -570,7 +581,7 @@ combining their records; shared name text does not establish a shared taxonomic 
   UNFILTERED set, so a dropped warning reads as a genuine match. `parseEnvelope` carries
   `warnings[]` out alongside the records (`errors[]` stays a thrown NotFound — it arrives
   *instead of* a result, warnings *alongside* one), and the three list searches compose them
-  into their `notice` enrichment. This is also what separates an unmatched taxon name from a
+  into their `notice` enrichment. Occurrence search deduplicates raw page and staging warnings in first-seen order before attaching guidance. This is also what separates an unmatched taxon name from a
   valid query with zero overlap: both return zero rows, only the warning tells them apart.
   When PBDB instead refuses the query (HTTP 400), the warnings lead the `pbdb_invalid_parameter`
   message ahead of `errors[]`: an unknown interval is named only in the warning (`Unknown
@@ -613,8 +624,10 @@ typed contract entries:
 | `paleobiology_get_taxon` | `taxon_not_found` | `NotFound` | Name/`taxon_no` resolves to no PBDB taxon. | "If searching by name: check the spelling or try a higher rank (genus → family). If searching by taxon_no: re-run `paleobiology_get_taxon` by name to obtain a valid integer." |
 | `paleobiology_get_taxon` | `missing_selector` | `InvalidParams` | Neither `name` nor `taxon_no` was provided. | "Provide either a taxon name or a positive integer `taxon_no` to identify the taxon." |
 | `paleobiology_get_taxon` | `conflicting_selector` | `InvalidParams` | Both `name` and `taxon_no` were provided, whether or not they agree. | "Send `taxon_no` alone when the id is already resolved, or `name` alone when working from a name — drop the other and retry." |
+| `paleobiology://occurrence/{occurrence_no}` | `invalid_occurrence_no` | `ValidationError` | The ID is zero or exceeds the safe integer range. | Use a positive occurrence_no returned by paleobiology_search_occurrences. |
+| `paleobiology://taxon/{taxon_no}` | `invalid_taxon_no` | `ValidationError` | The ID is zero or exceeds the safe integer range. | Use a positive taxon_no returned by paleobiology_get_taxon. |
 | `paleobiology://reference/{reference_no}` | `reference_not_found` | `NotFound` | No PBDB reference has the given `reference_no`. (The `paleobiology_get_references` tool reports misses in `not_found` instead.) | "Take a reference_no from a paleobiology_search_occurrences or paleobiology_search_collections row, then retry." |
-| `paleobiology_list_intervals` | `interval_not_found` | `NotFound` | A named interval is in neither the bundled international scale (after any `level`/Ma filters) nor a PBDB lookup across the other scales. | "Check the spelling, call `paleobiology_list_intervals` without a name to browse the international scale, or query by `min_ma`/`max_ma` instead." |
+| `paleobiology_list_intervals` | `interval_not_found` | `NotFound` | A named interval is in neither the bundled international scale nor a PBDB lookup across the other scales. | "Check the spelling, call `paleobiology_list_intervals` without a name to browse the international scale, or query by `min_ma`/`max_ma` instead." |
 | `paleobiology_list_intervals` | `interval_lookup_unavailable` | `ServiceUnavailable` | The name is outside the bundled scale and PBDB could not be reached to check the others. Retryable. | "Retry in a moment; meanwhile any international-scale name still resolves offline, as does a `min_ma`/`max_ma` query." |
 | `paleobiology_list_intervals` | `inverted_ma_range` | `InvalidParams` | `max_ma` is below `min_ma`. Equal bounds stay valid — a point in time. | "Set `max_ma` to the older bound and `min_ma` to the younger one, so `max_ma` is at least `min_ma`." |
 | `paleobiology_search_occurrences` / `_get_diversity` / `_search_collections` | `conflicting_taxon_filter` | `InvalidParams` | Both `base_name` and `base_id` were supplied. | "Send `base_id` alone when the taxon id is already resolved, or `base_name` alone when working from a name." |
@@ -622,7 +635,7 @@ typed contract entries:
 | `paleobiology_search_occurrences` / `_get_diversity` / `_search_collections` | `pbdb_invalid_parameter` | `InvalidParams` | PBDB refused a filter value it could not use (HTTP 400), e.g. an unknown interval. Thrown by the service; the message carries PBDB's `warnings[]` then `errors[]`. | "Correct the value PBDB named — confirm an interval with `paleobiology_list_intervals` or a taxon with `paleobiology_get_taxon` — or replace that filter with another one, then retry." |
 | `paleobiology_dataframe_query` / `_describe` / `_drop` | `canvas_disabled` | `ServiceUnavailable` | `CANVAS_PROVIDER_TYPE` is not `duckdb`, so no canvas exists. A defensive guard: with the canvas off these tools are not listed. | "Set `CANVAS_PROVIDER_TYPE=duckdb` (and install `@duckdb/node-api`) to enable SQL over staged results." |
 | `paleobiology_dataframe_drop` | `canvas_not_found` | `NotFound` | The `canvas_id` names no live canvas — it expired or was never issued. Re-raised from the canvas layer's own `canvas_not_found`, whose re-stage hint is wrong for a drop. | "The canvas has expired or never existed, so there is nothing left to drop. If you expected it to be live, check that the canvas_id was copied exactly." |
-| `paleobiology_search_occurrences` | `canvas_capacity_exhausted` | `RateLimited` | A first-page spill needs a new canvas but the tenant canvas cap is reached. Retryable. | "Pass a canvas_id you already hold to replace its occurrence table, or narrow the matching set until it fits in the requested page." |
+| `paleobiology_search_occurrences` | `canvas_capacity_exhausted` | `RateLimited` | A first-page spill needs a new canvas but the tenant canvas cap is reached. Retryable. | "Pass a canvas_id you already hold, choosing a distinct table_name to keep prior results, or narrow the matching set until it fits in the requested page." |
 
 (`paleobiology_dataframe_query` additionally surfaces the canvas layer's own `missing_table` /
 `invalid_sql` errors — re-stage the data or fix the named column, respectively — but those are
