@@ -47,6 +47,76 @@ if (!occurrenceParams || !taxonParams) {
   throw new Error('occurrence and taxon resources must declare a params schema.');
 }
 
+it.each([
+  ['00000000000000000001', 1],
+  ['9007199254740991', Number.MAX_SAFE_INTEGER],
+] as const)('passes safe digit string %s to both lookups without rounding', async (raw, id) => {
+  getOccurrence.mockResolvedValueOnce({ occurrence_no: id });
+  getTaxon.mockResolvedValueOnce({
+    taxon_no: id,
+    name: 'Example',
+    rank: 'genus',
+    accepted_no: id,
+    accepted_name: 'Example',
+    accepted_rank: 'genus',
+    classification: {},
+    range: {},
+  });
+  await occurrenceResource.handler(
+    occurrenceParams.parse({ occurrence_no: raw }),
+    createMockContext({ errors: occurrenceResource.errors }),
+  );
+  await taxonResource.handler(
+    taxonParams.parse({ taxon_no: raw }),
+    createMockContext({ errors: taxonResource.errors }),
+  );
+  expect(getOccurrence).toHaveBeenLastCalledWith(id, expect.anything());
+  expect(getTaxon).toHaveBeenLastCalledWith(
+    { taxonNo: id, showChildren: false },
+    expect.anything(),
+  );
+});
+
+it.each(['0', '000', '9007199254740992', '999999999999999999999', '9'.repeat(400)])(
+  'rejects %s before either PBDB lookup',
+  async (raw) => {
+    getOccurrence.mockReset();
+    getTaxon.mockReset();
+    await expect
+      .soft(
+        occurrenceResource.handler(
+          occurrenceParams.parse({ occurrence_no: raw }),
+          createMockContext({ errors: occurrenceResource.errors }),
+        ),
+      )
+      .rejects.toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        message: 'occurrence_no must be a positive safe integer.',
+        data: {
+          reason: 'invalid_occurrence_no',
+          recovery: { hint: expect.stringContaining('paleobiology_search_occurrences') },
+        },
+      });
+    await expect
+      .soft(
+        taxonResource.handler(
+          taxonParams.parse({ taxon_no: raw }),
+          createMockContext({ errors: taxonResource.errors }),
+        ),
+      )
+      .rejects.toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        message: 'taxon_no must be a positive safe integer.',
+        data: {
+          reason: 'invalid_taxon_no',
+          recovery: { hint: expect.stringContaining('paleobiology_get_taxon') },
+        },
+      });
+    expect(getOccurrence).not.toHaveBeenCalled();
+    expect(getTaxon).not.toHaveBeenCalled();
+  },
+);
+
 describe('paleobiology://occurrence/{occurrence_no}', () => {
   beforeEach(() => {
     getOccurrence.mockReset();

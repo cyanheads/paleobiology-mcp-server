@@ -27,6 +27,12 @@ export const occurrenceResource = resource('paleobiology://occurrence/{occurrenc
   }),
   errors: [
     {
+      reason: 'invalid_occurrence_no',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'occurrence_no is zero or exceeds the safe integer range.',
+      recovery: 'Use a positive occurrence_no returned by paleobiology_search_occurrences.',
+    },
+    {
       reason: 'occurrence_not_found',
       code: JsonRpcErrorCode.NotFound,
       when: 'No PBDB occurrence has the given occurrence_no.',
@@ -35,6 +41,11 @@ export const occurrenceResource = resource('paleobiology://occurrence/{occurrenc
   ],
   async handler(params, ctx) {
     const occurrenceNo = Number(params.occurrence_no);
+    if (!Number.isSafeInteger(occurrenceNo) || occurrenceNo < 1) {
+      throw ctx.fail('invalid_occurrence_no', 'occurrence_no must be a positive safe integer.', {
+        ...ctx.recoveryFor('invalid_occurrence_no'),
+      });
+    }
     try {
       // The occurrence tools credit PBDB through their `attribution` enrichment;
       // resources have no enrichment mechanism, so the PBDB credit rides as a

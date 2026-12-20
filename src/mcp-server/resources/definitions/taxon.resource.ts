@@ -29,6 +29,12 @@ export const taxonResource = resource('paleobiology://taxon/{taxon_no}', {
   }),
   errors: [
     {
+      reason: 'invalid_taxon_no',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'taxon_no is zero or exceeds the safe integer range.',
+      recovery: 'Use a positive taxon_no returned by paleobiology_get_taxon.',
+    },
+    {
       reason: 'taxon_not_found',
       code: JsonRpcErrorCode.NotFound,
       when: 'No PBDB taxon has the given taxon_no.',
@@ -37,6 +43,11 @@ export const taxonResource = resource('paleobiology://taxon/{taxon_no}', {
   ],
   async handler(params, ctx) {
     const taxonNo = Number(params.taxon_no);
+    if (!Number.isSafeInteger(taxonNo) || taxonNo < 1) {
+      throw ctx.fail('invalid_taxon_no', 'taxon_no must be a positive safe integer.', {
+        ...ctx.recoveryFor('invalid_taxon_no'),
+      });
+    }
     let taxon: Taxon;
     try {
       taxon = await getPbdbService().getTaxon({ taxonNo, showChildren: false }, ctx);
