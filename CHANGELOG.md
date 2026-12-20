@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.3](changelog/0.6.x/0.6.3.md) — 2026-12-19
+
+Compare fossil searches in SQL on one canvas. Diversity bins now show the counts behind first and last appearances.
+
 ## [0.6.2](changelog/0.6.x/0.6.2.md) — 2026-12-12
 
 Fossil searches can use the same filters as diversity curves. Taxon lookups flag shared names, and occurrence records include abundance when available.
