@@ -2,9 +2,9 @@
 
 **Server:** paleobiology-mcp-server
 **Version:** 0.6.2
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
 **Zod:** ^4.6.7
 
 **Dependency hold:** Keep `@duckdb/node-api` on `^1.5.6-r.2` until a separate DuckDB 2 upgrade is verified. Framework 0.13.19 shipped the `SHOW <table>` compatibility fix ([mcp-ts-core#800](https://github.com/cyanheads/mcp-ts-core/issues/800)).
@@ -122,8 +122,8 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
 ### Resource
 
 Real surface — `paleobiology://taxon/{taxon_no}` (a tool-free mirror of `get_taxon` by id).
-Params are validated in Zod (`.regex()` → JSON-Schema `pattern`, not prose), and the same
-structural `isNotFoundError` remap applies.
+Zod advertises the digit pattern. Check the positive safe integer range before the service
+call so rounding cannot select another taxon. Preserve the structural `isNotFoundError` remap.
 
 ```ts
 import { resource, z } from '@cyanheads/mcp-ts-core';
@@ -139,12 +139,20 @@ export const taxonResource = resource('paleobiology://taxon/{taxon_no}', {
     taxon_no: z.string().regex(/^\d+$/, 'taxon_no must be a positive integer.').describe('PBDB taxon id (a bare positive integer).'),
   }),
   errors: [
+    { reason: 'invalid_taxon_no', code: JsonRpcErrorCode.ValidationError,
+      when: 'taxon_no is zero or exceeds the safe integer range.',
+      recovery: 'Use a positive taxon_no returned by paleobiology_get_taxon.' },
     { reason: 'taxon_not_found', code: JsonRpcErrorCode.NotFound,
       when: 'No PBDB taxon has the given taxon_no.',
       recovery: 'Run paleobiology_get_taxon by name to obtain a valid taxon_no, then retry.' },
   ],
   async handler(params, ctx) {
     const taxonNo = Number(params.taxon_no);
+    if (!Number.isSafeInteger(taxonNo) || taxonNo < 1) {
+      throw ctx.fail('invalid_taxon_no', 'taxon_no must be a positive safe integer.', {
+        ...ctx.recoveryFor('invalid_taxon_no'),
+      });
+    }
     try {
       return await getPbdbService().getTaxon({ taxonNo, showChildren: false }, ctx);
     } catch (err) {
