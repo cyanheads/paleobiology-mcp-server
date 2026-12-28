@@ -1,6 +1,6 @@
 # paleobiology-mcp-server - Directory Structure
 
-Generated on: 2026-12-28 02:48:08
+Generated on: 2026-12-28 03:15:32
 
 ```text
 paleobiology-mcp-server/
@@ -30,6 +30,7 @@ paleobiology-mcp-server/
 │   ├── 0.4.x/
 │   ├── 0.5.x/
 │   ├── 0.6.x/
+│   ├── 0.7.x/
 │   └── template.md
 ├── docs/
 │   ├── design.md

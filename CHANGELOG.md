@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.7.0](changelog/0.7.x/0.7.0.md) — 2026-12-27 · ⚠️ Breaking
+
+Compare original and latest fossil identifications, find the records behind a publication and group occurrences by stage and depositional setting.
+
 ## [0.6.3](changelog/0.6.x/0.6.3.md) — 2026-12-19
 
 Compare fossil searches in SQL on one canvas. Diversity bins now show the counts behind first and last appearances.
