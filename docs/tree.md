@@ -1,6 +1,6 @@
 # paleobiology-mcp-server - Directory Structure
 
-Generated on: 2026-12-20 01:47:23
+Generated on: 2026-12-28 02:48:08
 
 ```text
 paleobiology-mcp-server/
@@ -138,7 +138,6 @@ paleobiology-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -216,16 +215,21 @@ paleobiology-mcp-server/
 │       ├── get-diversity.tool.test.ts
 │       ├── get-references.tool.test.ts
 │       ├── get-taxon.tool.test.ts
+│       ├── linked-records.test.ts
 │       ├── list-intervals.tool.test.ts
 │       ├── occurrence-canvas.test.ts
+│       ├── occurrence-records.test.ts
 │       ├── occurrence-timeout.test.ts
 │       ├── one-line.test.ts
 │       ├── output-policy.test.ts
 │       ├── pbdb-analysis-contracts.test.ts
+│       ├── pbdb-deadline.test.ts
 │       ├── search-collections.tool.test.ts
 │       ├── search-locality-filters.test.ts
 │       ├── search-occurrences.tool.test.ts
 │       ├── search-page-limits.test.ts
+│       ├── selector-cost.test.ts
+│       ├── selector-notices.test.ts
 │       └── tool-registration.test.ts
 ├── .dockerignore
 ├── .env.example

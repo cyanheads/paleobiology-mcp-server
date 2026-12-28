@@ -2,9 +2,9 @@
 
 **Server:** paleobiology-mcp-server
 **Version:** 0.6.3
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
-**Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.29`
+**Engines:** Bun ≥1.5.0, Node ≥24.0.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.6.0
 **Zod:** ^4.6.7
 
 **Dependency hold:** Keep `@duckdb/node-api` on `^1.5.6-r.2` until a separate DuckDB 2 upgrade is verified. Framework 0.13.19 shipped the `SHOW <table>` compatibility fix ([mcp-ts-core#800](https://github.com/cyanheads/mcp-ts-core/issues/800)).
@@ -20,7 +20,9 @@
 > citation, batched), and `list_intervals` (PBDB’s bundled international geologic
 > time scale — offline, with a PBDB fallback for sub-stage and regional names outside it).
 > No auth, no API key. Domain env vars: `PBDB_BASE_URL`,
-> `PBDB_TIMEOUT_MS`, `PBDB_MAX_OCCURRENCES`, `PBDB_CLAMP_LIMITS`, `PALEOBIOLOGY_DATAFRAME_DROP_ENABLED`.
+> `PBDB_TIMEOUT_MS`, `PBDB_MAX_OCCURRENCES`, `PBDB_CLAMP_LIMITS`, `PBDB_OCEAN_CODES`, `PALEOBIOLOGY_DATAFRAME_DROP_ENABLED`.
+>
+> PBDB requests share 55 seconds per invocation, including backoff and dependent reads. Preserve the shorter homonym check, interval fallback and page-only response after a staging timeout. Occurrence pages and staging must use the same identification and filters. The occurrence resource uses the latest identification.
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
 
@@ -177,9 +179,10 @@ import { normalizeEnv, parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 
 const ServerConfigSchema = z.object({
   pbdbBaseUrl: z.string().url().default('https://paleobiodb.org/data1.2').describe('Base URL for the PBDB REST API (no trailing slash).'),
-  pbdbTimeoutMs: z.coerce.number().int().positive().default(30_000).describe('Per-request timeout in ms for PBDB calls.'),
+  pbdbTimeoutMs: z.coerce.number().int().positive().default(30_000).describe('Per-attempt timeout in ms within the PBDB deadline.'),
   pbdbMaxOccurrences: z.coerce.number().int().positive().default(1000).describe('Inline occurrence/collection page cap. Whole-set occurrence staging has a separate 50,000-row bound.'),
   pbdbClampLimits: z.stringbool().default(true).describe('Serve an over-ceiling limit at the effective inline cap.'),
+  pbdbOceanCodes: z.stringbool().default(true).describe('Accept ocean codes O1–O7 in country filters.'),
   dataframeDropEnabled: z.stringbool().default(false).describe('When true, enables paleobiology_dataframe_drop (DataCanvas must also be on). Off by default.'),
 });
 
@@ -188,6 +191,7 @@ const ENV_MAP = {
   pbdbTimeoutMs: 'PBDB_TIMEOUT_MS',
   pbdbMaxOccurrences: 'PBDB_MAX_OCCURRENCES',
   pbdbClampLimits: 'PBDB_CLAMP_LIMITS',
+  pbdbOceanCodes: 'PBDB_OCEAN_CODES',
   dataframeDropEnabled: 'PALEOBIOLOGY_DATAFRAME_DROP_ENABLED',
 } as const;
 
@@ -410,7 +414,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run audit:fix` | `bun audit fix` — upgrade vulnerable packages to the lowest safe version within existing ranges (`--dry-run` previews, `--latest` rewrites ranges). First response when `devcheck` flags a transitive advisory; then `bun update <name>`, then `bun dedupe` |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall. Last resort after `audit:fix`, `bun update <name>`, and `bun dedupe` — re-resolves every ranged dep (the framework pin included) and rewrites the lockfile as `lockfileVersion: 2` |
 | `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog: `api-linter` skill) |
-| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree (run by devcheck) |
+| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, `.mcpbignore` coverage, plugin manifests, the published `skills/` tree, one `@opentelemetry/api` version for the framework and the OTel SDK (run by devcheck) |
 | `bun run list-skills` | Print the skill registry |
 | `bun run tree` | Generate directory structure doc |
 | `bun run format` | Auto-fix formatting (safe fixes only) |
@@ -485,7 +489,7 @@ import { getPbdbService } from '@/services/pbdb/pbdb-service.js';
 ## Checklist
 
 - [ ] Zod schemas: all fields have `.describe()`, only JSON-Schema-serializable types (no `z.custom()`, `z.date()`, `z.bigint()`, `z.symbol()`, `z.void()`, `z.map()`, `z.set()`, `z.function()`, `z.nan()`; no `.transform()` in `output`, though one in `input` lists as its input type)
-- [ ] Optional nested objects: handler guards for empty inner values from form-based clients (`if (input.obj?.field && ...)`, not just `if (input.obj)`). When regex/length constraints matter, use `z.union([z.literal(''), z.string().regex(...).describe(...)])` — literal variants are exempt from `describe-on-fields`.
+- [ ] Guard optional nested objects against empty inner values from form clients. On read-only tools, the framework treats a rejected optional `""` as unset. Keep `blankAsUnset` for PBDB filters that accept free text or need whitespace trimming. On write tools, handle blank optional strings explicitly.
 - [ ] JSDoc `@fileoverview` + `@module` on every file
 - [ ] `ctx.log` for logging, `ctx.state` for storage
 - [ ] Handlers throw on failure — error factories or plain `Error`, no try/catch
