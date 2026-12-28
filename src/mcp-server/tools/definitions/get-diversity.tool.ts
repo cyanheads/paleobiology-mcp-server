@@ -9,21 +9,25 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
-import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
+import { CountryInputSchema } from '@/mcp-server/tools/country-filter.js';
 import {
+  baseNameSchema,
+  CollectionNameFilterSchema,
+  EnvironmentFilterSchema,
   FormationFilterSchema,
   IntervalFilterSchema,
+  LithologyFilterSchema,
   occurrenceSelection,
   selectionModifiers,
   selectionNotice,
 } from '@/mcp-server/tools/occurrence-selection.js';
 import { oneLine } from '@/mcp-server/tools/one-line.js';
-import { ENVIRONMENTS } from '@/mcp-server/tools/paging.js';
 import {
   emitNotice,
   ignoredFilterNotice,
   intervalPrecedenceNotice,
   joinNotices,
+  normalizedSelectorNotice,
 } from '@/mcp-server/tools/pbdb-notices.js';
 import { getIntervalIndex } from '@/services/intervals/interval-index.js';
 import { DiversitySummarySchema } from '@/services/pbdb/diversity-summary.js';
@@ -78,12 +82,10 @@ const BinSchema = z
 export const getDiversityTool = tool('paleobiology_get_diversity', {
   title: 'paleobiology-mcp-server: diversity through time',
   description:
-    'Compute a diversity / origination / extinction curve for a clade across geologic time, binned by period, epoch, or age — answers "plot dinosaur genus diversity across the Mesozoic." Pass a clade-inclusive base_name (or base_id, the same clade by resolved taxon id — exactly one of the two) and bound the span by a named interval (e.g. "Mesozoic") or a max_ma/min_ma range; choose what to count (genera, species, or families) and the bin resolution. All bins return inline with turnover totals and available Foote counts (singletons, first_through, bottom_last and range_through). Counts reflect SAMPLED diversity, biased by collection effort and rock availability, not true past diversity.',
+    'Compute a diversity / origination / extinction curve for a clade across geologic time, binned by period, epoch, or age — e.g. {"base_name":"Dinosauria^Aves","interval":"Mesozoic","resolution":"period"} for non-avian dinosaurs. Pass exactly one clade selector (base_name or base_id). Narrow the sample by collection_name, a named interval (e.g. "Mesozoic") or a max_ma/min_ma range. Choose what to count (genera, species, or families) and the bin resolution. All bins return inline with turnover totals and available Foote counts (singletons, first_through, bottom_last and range_through). Counts reflect SAMPLED diversity, biased by collection effort and rock availability, not true past diversity.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
-    base_name: blankAsUnset(z.string().optional()).describe(
-      'Clade-inclusive taxon to count, e.g. "Dinosauria" or "Ammonoidea" — this taxon and all descendants. PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id (exactly one is required, never both).',
-    ),
+    base_name: baseNameSchema('Supply this or base_id (exactly one is required, never both).'),
     base_id: z
       .number()
       .int()
@@ -108,22 +110,17 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
       .describe(
         'When true, extend taxa PBDB knows are extant to the present instead of ending their ranges at the latest selected fossil. Default false preserves fossil-only counts; selection-boundary effects still apply.',
       ),
-    country: blankAsUnset(CountryFilterSchema.optional()).describe(
-      'PBDB country or continent codes, e.g. "US", "NOA,^US", or "!EUR,^IS".',
-    ),
+    country: CountryInputSchema,
     state: blankAsUnset(z.string().optional()).describe(
       'Recorded state or province name, e.g. "Texas". Pair with country to distinguish repeated names.',
     ),
     county: blankAsUnset(z.string().optional()).describe(
       'Recorded county name, e.g. "Brewster". Pair with state and country to distinguish repeated names.',
     ),
+    collection_name: CollectionNameFilterSchema,
     formation: FormationFilterSchema,
-    lithology: blankAsUnset(z.string().optional()).describe(
-      'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
-    ),
-    environment: blankAsUnset(z.enum(ENVIRONMENTS).optional()).describe(
-      'Depositional environment: marine, terrestrial, or freshwater (lacustrine + fluvial).',
-    ),
+    lithology: LithologyFilterSchema,
+    environment: EnvironmentFilterSchema,
     lngmin: z
       .number()
       .min(-180)
@@ -182,7 +179,7 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
       .string()
       .optional()
       .describe(
-        'Effective time rule, sampled-turnover interpretation, extant-range policy, selection-boundary guidance, empty-result selectors and ignored-filter warnings.',
+        'Applied filters and substitutions, taxon patterns, PBDB warnings, effective time rule, sampled turnover, extant ranges, selection boundaries and empty-result guidance.',
       ),
     attribution: z
       .string()
@@ -192,6 +189,14 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     attribution: { label: 'Source' },
   },
   errors: [
+    {
+      reason: 'time_limit_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      thrownBy: 'service',
+      retryable: false,
+      when: 'PBDB timed out while computing the diversity curve.',
+      recovery: 'Narrow the search by interval, region or a lower-rank clade.',
+    },
     {
       reason: 'incomplete_bbox',
       code: JsonRpcErrorCode.InvalidParams,
@@ -258,7 +263,7 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     }
 
     const filter: DiversityFilter = {
-      ...occurrenceSelection(input),
+      ...occurrenceSelection(input, ctx),
       count: input.count,
       resolution: input.resolution,
     };
@@ -300,6 +305,7 @@ export const getDiversityTool = tool('paleobiology_get_diversity', {
     emitNotice(
       ctx,
       ignoredFilterNotice(warnings),
+      normalizedSelectorNotice(input, filter),
       precedence,
       selectionNotice(filter, 'diversity', bins.length),
       partialBinNotice(filter, bins.length === 0),

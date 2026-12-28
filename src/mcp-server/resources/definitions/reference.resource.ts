@@ -26,6 +26,14 @@ export const referenceResource = resource('paleobiology://reference/{reference_n
   }),
   errors: [
     {
+      reason: 'time_limit_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      thrownBy: 'service',
+      retryable: true,
+      when: 'PBDB timed out while reading the reference.',
+      recovery: 'Retry the same lookup later when PBDB is responding.',
+    },
+    {
       reason: 'reference_not_found',
       code: JsonRpcErrorCode.NotFound,
       severity: 'info',

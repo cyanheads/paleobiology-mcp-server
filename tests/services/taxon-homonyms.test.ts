@@ -46,7 +46,12 @@ it.each([
   fetchMock.mockImplementation(async () => Response.json({ records: [snail] }));
   const result = await runToolContract(getTaxonTool, { name });
   expect(result.structuredContent).toMatchObject({ taxon_no: 9857, accepted_no: 9857 });
-  expect(result.structuredContent).not.toHaveProperty('notice');
+  if (['Fic_s', 'Fic%', 'T.rex'].includes(name)) {
+    expect(result.structuredContent).toHaveProperty('notice', expect.stringContaining('one match'));
+    expect(textOf(result)).toContain('one match');
+  } else {
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  }
   expect(result.structuredContent).not.toHaveProperty('homonyms');
   expect(fetchMock).toHaveBeenCalledOnce();
   const url = new URL(String(fetchMock.mock.calls[0]?.[0]));

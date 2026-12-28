@@ -20,32 +20,37 @@ import {
 } from '@cyanheads/mcp-ts-core/canvas';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { blankAsUnset, blankAsUnsetOpaque } from '@/mcp-server/tools/blank-as-unset.js';
-import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
+import { CountryInputSchema } from '@/mcp-server/tools/country-filter.js';
 import {
   ClassificationSchema,
   fmtClassification,
 } from '@/mcp-server/tools/definitions/get-taxon.tool.js';
 import {
+  baseNameSchema,
+  CollectionNameFilterSchema,
+  EnvironmentFilterSchema,
   FormationFilterSchema,
   hasSearchFilter,
   IntervalFilterSchema,
+  LithologyFilterSchema,
   occurrenceSelection,
   type SearchInput,
   selectionModifiers,
   selectionNotice,
 } from '@/mcp-server/tools/occurrence-selection.js';
-import { oneLine } from '@/mcp-server/tools/one-line.js';
-import { ENVIRONMENTS, resolveSearchLimit, searchLimitSchema } from '@/mcp-server/tools/paging.js';
+import { markdownLiteral, oneLine } from '@/mcp-server/tools/one-line.js';
+import { resolveSearchLimit, searchLimitSchema } from '@/mcp-server/tools/paging.js';
 import {
   emitNotice,
   ignoredFilterNotice,
   intervalPrecedenceNotice,
   joinNotices,
+  normalizedSelectorNotice,
 } from '@/mcp-server/tools/pbdb-notices.js';
 import { getCanvas } from '@/services/canvas-accessor.js';
 import { getPbdbService, MAX_STAGED_OCCURRENCES } from '@/services/pbdb/pbdb-service.js';
 import type { Occurrence, OccurrenceFilter, OccurrenceSearch } from '@/services/pbdb/types.js';
-import { PBDB_ATTRIBUTION } from '@/services/pbdb/types.js';
+import { PBDB_ATTRIBUTION, PBDB_DEADLINE_MS } from '@/services/pbdb/types.js';
 
 // An omitted limit retains the whole-set staging threshold independently of inline page size.
 const DEFAULT_STAGING_THRESHOLD = 100;
@@ -65,6 +70,12 @@ const OCCURRENCE_COLUMN_TYPES = {
   collection_no: 'BIGINT',
   identified_name: 'VARCHAR',
   identified_rank: 'VARCHAR',
+  reid_no: 'BIGINT',
+  name_status: 'VARCHAR',
+  time_bins: 'VARCHAR',
+  lithology: 'VARCHAR',
+  secondary_lithology: 'VARCHAR',
+  environment: 'VARCHAR',
   accepted_name: 'VARCHAR',
   accepted_rank: 'VARCHAR',
   accepted_no: 'BIGINT',
@@ -121,7 +132,33 @@ const OccurrenceSchema = z
       .describe(
         'Recorded abundance unit, e.g. specimens, %-volume, rank or category. Compare values only within a unit.',
       ),
-    identified_name: z.string().optional().describe('The original field/published identification.'),
+    identified_name: z.string().optional().describe('Selected identification, latest by default.'),
+    reid_no: z
+      .number()
+      .int()
+      .optional()
+      .describe('PBDB reidentification ID when the selected record is a reidentification.'),
+    name_status: z
+      .string()
+      .optional()
+      .describe(
+        'PBDB’s explanation of how the selected identification relates to the accepted name.',
+      ),
+    time_bins: z
+      .string()
+      .optional()
+      .describe(
+        'Stages assigned by PBDB within the requested time window, comma-separated under overlap. Omitted when unassigned.',
+      ),
+    lithology: z.string().optional().describe('First rock type recorded at the locality.'),
+    secondary_lithology: z
+      .string()
+      .optional()
+      .describe('Second rock type, which can match the lithology filter independently.'),
+    environment: z
+      .string()
+      .optional()
+      .describe('Depositional setting as recorded, more specific than the filter category.'),
     identified_rank: z.string().optional().describe('Rank of the identified name.'),
     accepted_name: z
       .string()
@@ -181,7 +218,7 @@ const OccurrenceSchema = z
     cc: z
       .string()
       .optional()
-      .describe('ISO 3166-1 alpha-2 country code of the modern locality, when known.'),
+      .describe('PBDB locality code (country, including UK, or ocean O1–O7), when known.'),
     state: z.string().optional().describe('State/province of the modern locality, when known.'),
     county: z.string().optional().describe('County of the modern locality, when known.'),
     classification: ClassificationSchema.optional().describe(
@@ -192,7 +229,7 @@ const OccurrenceSchema = z
       .int()
       .optional()
       .describe(
-        'PBDB bibliographic reference id — the publication this occurrence was entered from. Resolve it to a full citation with paleobiology_get_references.',
+        'Publication for the selected identification. Filter occurrence searches by this reference_no or resolve it with paleobiology_get_references.',
       ),
   })
   .describe(
@@ -234,11 +271,11 @@ type OccurrenceRow = z.infer<typeof OccurrenceSchema>;
 
 export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
   title: 'paleobiology-mcp-server: search fossil occurrences',
-  description: `Search fossil occurrences by clade (base_name or base_id), taxonomic name with synonyms (taxon_name), recorded-name pattern (match_name), interval or max_ma/min_ma, modern geographic bounds, country, state, county, formation, lithology, environment, or collection_no. At least one filter is required. Formation matches PBDB stored names and preserves list/wildcard syntax; suffixes are not removed. Resolve uncertain taxon names with paleobiology_get_taxon. Rows carry modern lng/lat, reconstructed paleolng/paleolat, age, strata, classification, recorded abundance (abund_value and abund_unit when available), and source reference_no; keep the coordinate systems distinct. Every served page row is returned, with total matches and the offset that continues the page. With an explicit limit, a first page qualifies for SQL staging when more matches remain. With limit omitted, staging requires more than ${DEFAULT_STAGING_THRESHOLD} matches (or the deployment page cap if lower). When this deployment has DataCanvas enabled, a qualifying first page stages up to 50,000 occurrences on a canvas: use paleobiology_dataframe_describe for columns, then paleobiology_dataframe_query for SQL over the staged set. Use different table_name values with the same canvas_id to compare results until dropped or expired. The notice distinguishes complete from partial coverage. Later offsets and complete pages stage nothing and leave any supplied canvas untouched.`,
+  description: `Search fossil occurrences by clade (base_name or base_id), taxonomic name with synonyms (taxon_name), recorded-name pattern (match_name), interval or max_ma/min_ma, modern geographic bounds, country, state, county, formation, lithology, environment, collection_no, collection_name, or reference_no. Select latest identifications (default) or set identification to "original" for the initial name and publication. At least one filter is required. Formation matches PBDB stored names and preserves list/wildcard syntax; suffixes are not removed. Resolve uncertain taxon names with paleobiology_get_taxon. Rows carry modern lng/lat, reconstructed paleolng/paleolat, age, stage assignments, strata, lithology, depositional setting, classification, recorded abundance (abund_value and abund_unit when available), and source reference_no; keep the coordinate systems distinct. Every served page row is returned, with total matches and the offset that continues the page. With an explicit limit, a first page qualifies for SQL staging when more matches remain. With limit omitted, staging requires more than ${DEFAULT_STAGING_THRESHOLD} matches (or the deployment page cap if lower). When this deployment has DataCanvas enabled, a qualifying first page stages up to 50,000 occurrences on a canvas: use paleobiology_dataframe_describe for columns, then paleobiology_dataframe_query for SQL over the staged set. Use different table_name values with the same canvas_id to compare results until dropped or expired. The notice distinguishes complete from partial coverage. Later offsets and complete pages stage nothing and leave any supplied canvas untouched.`,
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
-    base_name: blankAsUnset(z.string().optional()).describe(
-      'Clade-inclusive taxon filter — this taxon and all descendants, e.g. "Dinosauria". PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply at most one of base_name, base_id, taxon_name, and match_name.',
+    base_name: baseNameSchema(
+      'Supply at most one of base_name, base_id, taxon_name, and match_name.',
     ),
     base_id: z
       .number()
@@ -249,14 +286,15 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
         'Clade-inclusive taxon filter by PBDB taxon id — the accepted_no from paleobiology_get_taxon or an occurrence row. Supply at most one of base_name, base_id, taxon_name, and match_name.',
       ),
     taxon_name: blankAsUnset(z.string().optional()).describe(
-      'Taxonomic name filter including synonyms, without expanding to descendants. Accepts comma-separated names and wildcards. PBDB can combine homonyms. Qualify the name to narrow the match, e.g. "Plantae:Ficus". Supply at most one of base_name, base_id, taxon_name, and match_name.',
+      'Taxonomic name filter including synonyms, without expanding to descendants. Accepts comma-separated names. Abbreviations (T., Tyr., Canis l.) and wildcards (., %, _) act as patterns. PBDB can combine homonyms. Qualify the name to narrow the match, e.g. "Plantae:Ficus". Supply at most one of base_name, base_id, taxon_name, and match_name.',
     ),
     match_name: blankAsUnset(z.string().optional()).describe(
-      'Match recorded names by spelling without expanding synonyms. PBDB matches every name satisfying the comma-separated patterns, which can include % and _ wildcards. Supply at most one of base_name, base_id, taxon_name, and match_name.',
+      'Match recorded names by spelling without expanding synonyms. PBDB combines all matches for comma-separated patterns, including abbreviations (T., Tyr., Canis l.) and the wildcards ., % and _. Searches latest identifications by default. Set identification to "original" for historical spellings. Supply at most one of base_name, base_id, taxon_name, and match_name.',
     ),
-    lithology: blankAsUnset(z.string().optional()).describe(
-      'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
+    identification: blankAsUnset(z.enum(['latest', 'original']).default('latest')).describe(
+      'Select the latest identification or the original one, including its name and publication. Requires a separate search filter.',
     ),
+    lithology: LithologyFilterSchema,
     collection_no: z
       .number()
       .int()
@@ -266,6 +304,9 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
         'Restrict to one collection (locality) by its PBDB collection_no — the fauna found together at that site. Take the id from a paleobiology_search_collections row to drill from a locality into its occurrences.',
       ),
     ...selectionModifiers,
+    timerule: selectionModifiers.timerule.describe(
+      'Controls stage assignments even without a time window, and which occurrences fall inside a requested window. "major" (default) requires more than half of the age range, "contain" the entire range and "overlap" any positive overlap.',
+    ),
     interval: IntervalFilterSchema,
     max_ma: z
       .number()
@@ -313,13 +354,18 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
       .describe(
         'Northern edge of the bounding box, decimal degrees (−90…90). Valid on its own — a lone latitude edge filters as a half-plane.',
       ),
-    environment: blankAsUnset(z.enum(ENVIRONMENTS).optional()).describe(
-      'Depositional environment: "marine", "terrestrial", or "freshwater" (lacustrine + fluvial). Omit for all.',
-    ),
+    environment: EnvironmentFilterSchema,
+    collection_name: CollectionNameFilterSchema,
+    reference_no: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        'Filter by the publication ID of the selected identification (latest by default, original when requested). The locality may cite a different primary reference.',
+      ),
     formation: FormationFilterSchema,
-    country: blankAsUnset(CountryFilterSchema.optional()).describe(
-      'PBDB country/continent codes, comma-separated; ! excludes a list and ^ subtracts a code, e.g. NOA,^US.',
-    ),
+    country: CountryInputSchema,
     state: blankAsUnset(z.string().optional()).describe(
       'State or province name as recorded by PBDB, e.g. "Texas". Pair with country to disambiguate; coverage may be incomplete.',
     ),
@@ -353,7 +399,7 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
       .string()
       .optional()
       .describe(
-        'Applied filters and empty/past-end guidance, page continuation, ignored upstream filters, staged-set coverage, or optional staging unavailability.',
+        'Applied filters and substitutions, taxon patterns, PBDB warnings, empty or past-end guidance, page continuation, identification mode, stage assignment rule, staging coverage and availability.',
       ),
     attribution: z
       .string()
@@ -366,9 +412,9 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
     {
       reason: 'missing_filter',
       code: JsonRpcErrorCode.InvalidParams,
-      when: 'No taxon, time window, place, environment, lithology, or collection selector was supplied. Pagination, preservation, id_quality and timerule alone do not select records.',
+      when: 'No taxon, time window, place, environment, lithology, formation, reference or collection selector was supplied. Pagination, preservation, identification, id_quality and timerule alone do not select records.',
       recovery:
-        'Provide at least one filter: base_name, base_id, taxon_name, match_name, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, environment, or collection_no.',
+        'Provide at least one filter: base_name, base_id, taxon_name, match_name, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, environment, collection_no, collection_name, or reference_no.',
     },
     {
       reason: 'conflicting_taxon_filter',
@@ -421,7 +467,7 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
     if (!hasSearchFilter(input)) {
       throw ctx.fail(
         'missing_filter',
-        'paleobiology_search_occurrences needs at least one filter (taxon, geologic time, place, environment, lithology, or collection_no) — PBDB rejects an unfiltered occurrence query.',
+        'paleobiology_search_occurrences needs at least one filter (taxon, geologic time, place, environment, formation, lithology, collection_no, collection_name, or reference_no) — PBDB rejects an unfiltered occurrence query.',
       );
     }
     const taxonSelectors = (['base_name', 'base_id', 'taxon_name', 'match_name'] as const).filter(
@@ -451,17 +497,19 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
 
     const pageLimit = resolveSearchLimit('paleobiology_search_occurrences', input.limit, ctx);
     const filter: OccurrenceFilter = {
-      ...occurrenceSelection(input),
+      ...occurrenceSelection(input, ctx),
       limit: pageLimit.limit,
       offset: input.offset,
     };
     if (input.taxon_name) filter.taxonName = input.taxon_name;
+    if (input.identification === 'original') filter.identification = input.identification;
     if (input.match_name) filter.matchName = input.match_name;
     if (input.collection_no != null) filter.collectionNo = input.collection_no;
+    if (input.reference_no != null) filter.referenceNo = input.reference_no;
 
     ctx.enrich({ attribution: PBDB_ATTRIBUTION });
 
-    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(55_000)]);
+    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(PBDB_DEADLINE_MS)]);
     const boundedCtx = Object.assign(Object.create(Object.getPrototypeOf(ctx)), ctx, {
       signal,
     }) as Context;
@@ -480,8 +528,13 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
     const selection = (warnings = meta.warnings) =>
       joinNotices(
         ignoredFilterNotice(warnings),
+        normalizedSelectorNotice(input, filter),
         intervalPrecedenceNotice(input),
-        selectionNotice(filter, 'search', total),
+        selectionNotice(filter, 'occurrences', total),
+        input.identification === 'original' ? 'identification=original.' : undefined,
+        total === 0 && input.match_name && input.identification === 'latest'
+          ? 'For historical spellings, retry match_name with identification="original".'
+          : undefined,
       );
     const inlineNotice = (...parts: (string | undefined)[]) =>
       emitNotice(
@@ -514,11 +567,11 @@ export const searchOccurrencesTool = tool('paleobiology_search_occurrences', {
       return { occurrences: rows, spilled: false, row_count: shown };
     }
 
-    // Acquired only now that the page is known to spill, so a call that stages
-    // nothing holds no tenant canvas slot. The cap is reached only on a fresh mint;
-    // the framework's generic hint points at a drop tool, but
-    // paleobiology_dataframe_drop removes a table, never a canvas, so the refusal is
-    // re-raised with the levers that work here.
+    /**
+     * Acquire only after confirming overflow to avoid holding an unused slot.
+     * Suggest reusing a canvas or narrowing the search at capacity. Dropping a
+     * table frees memory but leaves the slot occupied.
+     */
     const instance = await canvas.acquire(input.canvas_id, boundedCtx).catch((err: unknown) => {
       if (err instanceof McpError && err.data?.reason === 'canvas_capacity_exhausted') {
         throw ctx.fail(
@@ -607,11 +660,12 @@ const BLOCK_SEPARATOR = '\n\n';
 function renderOccurrence(o: OccurrenceRow): string {
   const heading = o.accepted_name ?? o.identified_name ?? `occurrence #${o.occurrence_no}`;
   const lines = [
-    `### ${oneLine(heading)}${o.accepted_rank ? ` (${oneLine(o.accepted_rank)})` : ''}`,
+    `### ${markdownLiteral(heading)}${o.accepted_rank ? ` (${oneLine(o.accepted_rank)})` : ''}`,
   ];
   const idLine = [`**occurrence_no:** ${o.occurrence_no}`];
   if (o.collection_no != null) idLine.push(`**collection_no:** ${o.collection_no}`);
   if (o.accepted_no != null) idLine.push(`**accepted_no:** ${o.accepted_no}`);
+  if (o.reid_no != null) idLine.push(`**reid_no:** ${o.reid_no}`);
   lines.push(idLine.join(' | '));
   if (o.abund_value || o.abund_unit) {
     const value = o.abund_value ? oneLine(o.abund_value) : 'unit';
@@ -619,10 +673,12 @@ function renderOccurrence(o: OccurrenceRow): string {
   }
   if (o.identified_name && o.identified_name !== o.accepted_name) {
     lines.push(
-      `**identified as:** ${oneLine(o.identified_name)}${o.identified_rank ? ` (${oneLine(o.identified_rank)})` : ''}`,
+      `**identified as:** ${markdownLiteral(o.identified_name)}${o.identified_rank ? ` (${oneLine(o.identified_rank)})` : ''}`,
     );
   }
+  if (o.name_status) lines.push(`**name status:** ${markdownLiteral(o.name_status)}`);
   lines.push(`**age:** ${fmtAge(o)}`);
+  if (o.time_bins) lines.push(`**time bins:** ${markdownLiteral(o.time_bins)}`);
   lines.push(`**modern coords:** ${fmtCoords(o.lng, o.lat)}`);
   lines.push(
     `**paleo coords:** ${fmtPaleo(o)}${o.geoplate ? ` · plate ${oneLine(o.geoplate)}` : ''}`,
@@ -635,6 +691,10 @@ function renderOccurrence(o: OccurrenceRow): string {
     .filter(Boolean)
     .join(', ');
   if (geo) lines.push(`**strata:** ${geo}`);
+  if (o.lithology) lines.push(`**lithology:** ${markdownLiteral(o.lithology)}`);
+  if (o.secondary_lithology)
+    lines.push(`**secondary lithology:** ${markdownLiteral(o.secondary_lithology)}`);
+  if (o.environment) lines.push(`**environment:** ${markdownLiteral(o.environment)}`);
   const place = [o.county, o.state, o.cc]
     .filter((part): part is string => Boolean(part))
     .map(oneLine)
@@ -722,7 +782,7 @@ function emptyPageNotice(input: SearchInput & { offset: number }, total: number)
   if (total > 0 && input.offset >= total) {
     return (
       `Offset ${input.offset} is past the end of the ${total} matching occurrences. ` +
-      `Lower offset to below ${total} — the filters themselves matched.`
+      `Lower offset to below ${total}.`
     );
   }
   return emptyNotice(input);
@@ -733,7 +793,9 @@ function emptyNotice(input: SearchInput): string {
   const selectors = Object.entries(input)
     .filter(
       ([key, value]) =>
-        !['limit', 'offset', 'canvas_id', 'table_name', 'timerule'].includes(key) &&
+        !['limit', 'offset', 'canvas_id', 'table_name', 'timerule', 'identification'].includes(
+          key,
+        ) &&
         !(input.interval && (key === 'max_ma' || key === 'min_ma')) &&
         value !== undefined,
     )

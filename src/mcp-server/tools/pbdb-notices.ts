@@ -14,6 +14,9 @@
  * @module mcp-server/tools/pbdb-notices
  */
 
+import type { SearchInput } from '@/mcp-server/tools/occurrence-selection.js';
+import type { OccurrenceSelection } from '@/services/pbdb/types.js';
+
 /**
  * Preserve PBDB's warning text. An unresolved value can yield no matches or
  * leave the other selectors in force, depending on the filter.
@@ -22,7 +25,42 @@
  */
 export function ignoredFilterNotice(warnings: string[] | undefined): string | undefined {
   if (!warnings || warnings.length === 0) return;
-  return `PBDB could not use part of this query: ${warnings.join('; ')}. Correct or remove the named value before interpreting the result.`;
+  const places: string[] = [];
+  const other: string[] = [];
+  for (const warning of warnings) {
+    const spelling =
+      /^Field '(?:state|county)': the values? '/.test(warning) &&
+      (warning.endsWith("' was not found in the database") ||
+        warning.endsWith("' were not found in the database"));
+    (spelling ? places : other).push(warning);
+  }
+  return joinNotices(
+    places.length
+      ? `PBDB spelling warning: ${places.join('; ')}. A place may still match despite accent differences. Check each spelling separately.`
+      : undefined,
+    other.length
+      ? `PBDB could not use part of this query: ${other.join('; ')}. Correct or remove the named value before interpreting the result.`
+      : undefined,
+  );
+}
+
+/** PBDB accepts a period as a wildcard in either the genus or the epithet. */
+export function taxonPatternNotice(name: string | undefined, mode: 'lookup' | 'search') {
+  if (!name || !/[.%_]/.test(name)) return;
+  return mode === 'lookup'
+    ? 'PBDB can interpret this name as a pattern and select one match among unrelated taxa. Use a full literal name or taxon_no.'
+    : 'PBDB can interpret this name as a pattern and combine unrelated taxa. Use a full literal name.';
+}
+
+/** Keep caller spellings available even after converting filters to PBDB parameters. */
+export function normalizedSelectorNotice(input: SearchInput, filter: OccurrenceSelection) {
+  return joinNotices(
+    taxonPatternNotice(input.base_name ?? input.taxon_name, 'search'),
+    input.country !== filter.country
+      ? `Mapped GB to UK in country: ${input.country} → ${filter.country}.`
+      : undefined,
+    filter.intervalAliasNotice,
+  );
 }
 
 /** Disclose numeric age bounds PBDB ignores when a named interval is supplied. */

@@ -11,6 +11,7 @@
  * value verbatim and is never passed through here.
  * @module mcp-server/tools/one-line
  */
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 
 /**
  * Runs of Unicode mandatory line breaks (UAX #14 classes BK, CR, LF, NL): LF,
@@ -23,4 +24,9 @@ const LINE_BREAKS = /[\n\v\f\r\x85\p{Zl}\p{Zp}]+/gu;
 /** Flatten every run of line breaks in `text` to one space and trim the ends. */
 export function oneLine(text: string): string {
   return text.replace(LINE_BREAKS, ' ').trim();
+}
+
+/** Render a PBDB value as literal text in a single Markdown line. */
+export function markdownLiteral(text: string): string {
+  return escapeMarkdownInline(oneLine(text));
 }

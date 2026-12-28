@@ -18,6 +18,38 @@ const norm = (s: string): string => s.trim().toLowerCase();
 
 const RANGE_DASH = /[\u2010-\u2015\u2212]/gu;
 
+const prefixes = new Map([
+  ['upper', 'Late'],
+  ['lower', 'Early'],
+  ['mid', 'Middle'],
+]);
+
+/** Return a candidate spelling only for whole prefixes followed by an interval name. */
+export function intervalAlias(name: string): string | undefined {
+  const end = name.search(/\s/);
+  if (end < 0) return;
+  const prefix = prefixes.get(name.slice(0, end).toLowerCase());
+  if (!prefix) return;
+  const rest = name.slice(end).trimStart();
+  return rest ? `${prefix} ${rest}` : undefined;
+}
+
+/** Keep separators intact until the full expression qualifies for bundled dash normalization. */
+export function resolveIntervalSelection(input: string) {
+  const substitutions: string[] = [];
+  const rewritten = input.replace(/[^,\u2010-\u2015\u2212-]+/gu, (part) => {
+    const literal = part.trim();
+    const alias = intervalAlias(literal);
+    if (!alias || getIntervalIndex().byName(literal)) return part;
+    substitutions.push(`${literal} → ${alias}`);
+    return alias;
+  });
+  const interval = normalizeIntervalRange(rewritten);
+  return substitutions.length
+    ? { interval, intervalAliasNotice: `Interval substitutions: ${substitutions.join('; ')}.` }
+    : { interval };
+}
+
 /** Regional names may contain real dashes. Rewrite only complete international spans. */
 export function normalizeIntervalRange(names: string): string {
   const normalized = names.replace(RANGE_DASH, '-');

@@ -10,8 +10,8 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, serviceUnavailable } from '@cyanheads/mcp-ts-core/errors';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
-import { oneLine } from '@/mcp-server/tools/one-line.js';
-import { emitNotice } from '@/mcp-server/tools/pbdb-notices.js';
+import { markdownLiteral, oneLine } from '@/mcp-server/tools/one-line.js';
+import { emitNotice, taxonPatternNotice } from '@/mcp-server/tools/pbdb-notices.js';
 import {
   getPbdbService,
   isNotFoundError,
@@ -87,6 +87,37 @@ const TaxonOutputSchema = z.object({
     ),
   accepted_name: z.string().describe('PBDB accepted name (may differ from the searched name).'),
   name: z.string().describe('Matched PBDB taxon name.'),
+  authority: z.string().optional().describe('Authorship of the matched name as recorded by PBDB.'),
+  common_name: z.string().optional().describe('Common name of the matched taxon, when supplied.'),
+  type_collection_no: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'Type locality of the matched taxon. Pass this ID to paleobiology_search_collections in the collection_no array, e.g. {"collection_no":[49005]}.',
+    ),
+  ecology: z
+    .array(
+      z
+        .object({
+          trait: z
+            .string()
+            .describe(
+              'Ecological trait: environment, motility, life_habit, vision, diet, reproduction or ontogeny.',
+            ),
+          value: z.string().describe('Complete PBDB value for this trait.'),
+          inherited_from: z
+            .string()
+            .optional()
+            .describe(
+              'Source taxon when PBDB names a basis different from the matched name. Omitted for direct or unknown sources.',
+            ),
+        })
+        .describe('One ecological trait and its source.'),
+    )
+    .optional()
+    .describe('Ecology reported for the matched taxon, when available.'),
   reference_no: z
     .number()
     .int()
@@ -207,6 +238,10 @@ export function shapeTaxon(taxon: Taxon): TaxonOutput {
     last_appearance: taxon.range.last_appearance,
   };
   if (taxon.extant != null) out.extant = taxon.extant;
+  if (taxon.authority) out.authority = taxon.authority;
+  if (taxon.common_name) out.common_name = taxon.common_name;
+  if (taxon.type_collection_no != null) out.type_collection_no = taxon.type_collection_no;
+  if (taxon.ecology) out.ecology = taxon.ecology;
   if (taxon.homonyms) out.homonyms = taxon.homonyms;
   if (taxon.reference_no != null) out.reference_no = taxon.reference_no;
   if (taxon.parent_no != null) out.parent_no = taxon.parent_no;
@@ -227,11 +262,11 @@ export function shapeTaxon(taxon: Taxon): TaxonOutput {
 export const getTaxonTool = tool('paleobiology_get_taxon', {
   title: 'paleobiology-mcp-server: get taxon record and fossil range',
   description:
-    'Resolve a taxon by name (e.g. "Tyrannosaurus") or integer taxon_no. The matched name, rank, parent, occurrence count and first/last appearance range describe taxon_no; accepted_no, accepted_name and accepted_rank identify PBDB\'s accepted taxon separately, and status carries its taxonomic opinion verbatim. Pass reference_no, when present, to paleobiology_get_references for the publication PBDB used to enter the matched name. Pass accepted_no as base_id to paleobiology_search_occurrences, paleobiology_get_diversity or paleobiology_search_collections for accepted-clade searches. Set show_children to page immediate child taxa with their own ranks and statuses.',
+    'Resolve a taxon by name (e.g. "Tyrannosaurus") or integer taxon_no. The matched name, rank, parent, authority, common name, type locality, ecology, occurrence count and first/last appearance range describe taxon_no when available. The accepted_no, accepted_name and accepted_rank identify PBDB\'s accepted taxon separately, and status carries its taxonomic opinion verbatim. Pass reference_no to paleobiology_get_references for the publication PBDB used to enter the matched name. Pass accepted_no as base_id to paleobiology_search_occurrences, paleobiology_get_diversity or paleobiology_search_collections for accepted-clade searches. Set show_children to page immediate child taxa with their own ranks and statuses.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     name: blankAsUnset(z.string().optional()).describe(
-      'Taxon name to resolve, e.g. "Tyrannosaurus". Unqualified literal names also check for homonyms. Qualify a name to narrow the match, e.g. "Plantae:Ficus". Provide this or taxon_no.',
+      'Taxon name to resolve, e.g. "Tyrannosaurus". Abbreviations (T., Tyr., Canis l.) and wildcards (., %, _) can select one of several matches. Unqualified literal names also check for homonyms. Qualify a name to narrow the match, e.g. "Plantae:Ficus". Provide this or taxon_no.',
     ),
     taxon_no: z
       .number()
@@ -262,7 +297,7 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
       .string()
       .optional()
       .describe(
-        'Guidance on homonyms, an incomplete name check, the next children_offset or an offset past the last child.',
+        'Guidance on patterns, homonyms, an incomplete name check, the next children_offset or an offset past the last child.',
       ),
     attribution: z
       .string()
@@ -272,6 +307,14 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
     attribution: { label: 'Source' },
   },
   errors: [
+    {
+      reason: 'time_limit_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      thrownBy: 'service',
+      retryable: true,
+      when: 'PBDB timed out while looking up the taxon or its children.',
+      recovery: 'Retry the same lookup later when PBDB is responding.',
+    },
     {
       reason: 'taxon_not_found',
       code: JsonRpcErrorCode.NotFound,
@@ -358,6 +401,7 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
     emitNotice(
       ctx,
       pageNotice,
+      taxonPatternNotice(input.name, 'lookup'),
       taxon.homonymCheckIncomplete
         ? 'The PBDB homonym check was incomplete. Other matches may exist.'
         : undefined,
@@ -379,6 +423,17 @@ export const getTaxonTool = tool('paleobiology_get_taxon', {
     if (result.occurrence_count != null) meta.push(`**occurrences:** ${result.occurrence_count}`);
     lines.push(meta.join(' | '));
     if (result.reference_no != null) lines.push(`**reference_no:** ${result.reference_no}`);
+    if (result.authority) lines.push(`**authority:** ${markdownLiteral(result.authority)}`);
+    if (result.common_name) lines.push(`**common_name:** ${markdownLiteral(result.common_name)}`);
+    if (result.type_collection_no != null) {
+      lines.push(
+        `**type_collection_no:** ${result.type_collection_no} — paleobiology_search_collections \`{"collection_no":[${result.type_collection_no}]}\``,
+      );
+    }
+    for (const { trait, value, inherited_from } of result.ecology ?? []) {
+      const source = inherited_from ? ` (inherited from ${markdownLiteral(inherited_from)})` : '';
+      lines.push(`**${trait}:** ${markdownLiteral(value)}${source}`);
+    }
     lines.push(
       `**accepted:** ${oneLine(result.accepted_name)} (#${result.accepted_no}, ${oneLine(result.accepted_rank)})`,
     );

@@ -8,8 +8,8 @@
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
-import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { oneLine } from '@/mcp-server/tools/one-line.js';
+import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import { markdownLiteral } from '@/mcp-server/tools/one-line.js';
 import { emitNotice } from '@/mcp-server/tools/pbdb-notices.js';
 import { getPbdbService } from '@/services/pbdb/pbdb-service.js';
 import { PBDB_ATTRIBUTION } from '@/services/pbdb/types.js';
@@ -112,6 +112,16 @@ export const getReferencesTool = tool('paleobiology_get_references', {
   enrichmentTrailer: {
     attribution: { label: 'Source' },
   },
+  errors: [
+    {
+      reason: 'time_limit_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      thrownBy: 'service',
+      retryable: true,
+      when: 'PBDB timed out while looking up references.',
+      recovery: 'Retry the same lookup later when PBDB is responding.',
+    },
+  ],
 
   async handler(input, ctx) {
     const distinct = [...new Set(input.reference_nos)];
@@ -140,10 +150,7 @@ export const getReferencesTool = tool('paleobiology_get_references', {
   format: (result) => {
     const lines: string[] = [];
     for (const ref of result.references) {
-      lines.push(
-        `### reference_no ${ref.reference_no}`,
-        `> ${escapeMarkdownInline(oneLine(ref.citation))}`,
-      );
+      lines.push(`### reference_no ${ref.reference_no}`, `> ${markdownLiteral(ref.citation)}`);
       const fields: [string, string | undefined][] = [
         ['publication_type', ref.publication_type],
         ['title', ref.title],
@@ -160,7 +167,7 @@ export const getReferencesTool = tool('paleobiology_get_references', {
         ['doi', ref.doi],
       ];
       for (const [label, value] of fields) {
-        if (value) lines.push(`**${label}:** ${escapeMarkdownInline(oneLine(value))}`);
+        if (value) lines.push(`**${label}:** ${markdownLiteral(value)}`);
       }
       lines.push('');
     }

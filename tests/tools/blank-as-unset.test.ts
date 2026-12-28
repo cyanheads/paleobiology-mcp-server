@@ -79,7 +79,7 @@ describe('blankAsUnset', () => {
 
 const interval = {
   description:
-    'Named geologic interval, e.g. "Maastrichtian". A comma list or hyphenated range spans the oldest through youngest named intervals. Unicode dashes also work between bundled international names, e.g. "Givetian–Famennian". Takes precedence over max_ma and min_ma.',
+    'Named geologic interval, e.g. "Maastrichtian". Upper, Lower and Mid mean Late, Early and Middle. A comma list or hyphenated range spans the oldest through youngest named intervals. Unicode dashes work between bundled international names, e.g. "Givetian–Famennian". Takes precedence over max_ma and min_ma.',
   type: 'string',
 };
 const formation = {
@@ -93,22 +93,22 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_search_occurrences: {
     base_name: {
       description:
-        'Clade-inclusive taxon filter — this taxon and all descendants, e.g. "Dinosauria". PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply at most one of base_name, base_id, taxon_name, and match_name.',
+        'Include descendants. List clades with commas (Tyrannosauridae,Ceratopsidae) or exclude a subgroup under PBDB’s classification (Dinosauria^Aves). Abbreviations (T., Tyr., Canis l.) and wildcards (., %, _) act as patterns. PBDB can combine homonyms. Qualify the name (Plantae:Ficus) or use base_id for one clade. paleobiology_get_taxon resolves one name or ID. Supply at most one of base_name, base_id, taxon_name, and match_name.',
       type: 'string',
     },
     taxon_name: {
       description:
-        'Taxonomic name filter including synonyms, without expanding to descendants. Accepts comma-separated names and wildcards. PBDB can combine homonyms. Qualify the name to narrow the match, e.g. "Plantae:Ficus". Supply at most one of base_name, base_id, taxon_name, and match_name.',
+        'Taxonomic name filter including synonyms, without expanding to descendants. Accepts comma-separated names. Abbreviations (T., Tyr., Canis l.) and wildcards (., %, _) act as patterns. PBDB can combine homonyms. Qualify the name to narrow the match, e.g. "Plantae:Ficus". Supply at most one of base_name, base_id, taxon_name, and match_name.',
       type: 'string',
     },
     match_name: {
       description:
-        'Match recorded names by spelling without expanding synonyms. PBDB matches every name satisfying the comma-separated patterns, which can include % and _ wildcards. Supply at most one of base_name, base_id, taxon_name, and match_name.',
+        'Match recorded names by spelling without expanding synonyms. PBDB combines all matches for comma-separated patterns, including abbreviations (T., Tyr., Canis l.) and the wildcards ., % and _. Searches latest identifications by default. Set identification to "original" for historical spellings. Supply at most one of base_name, base_id, taxon_name, and match_name.',
       type: 'string',
     },
     lithology: {
       description:
-        'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
+        'Recorded rock name or type, e.g. "mudstone". Use a comma list, a leading ! to exclude the list, or ^ before each value to subtract, e.g. "siliciclastic,^sandstone,^mudstone". A locality can still match through another rock type.',
       type: 'string',
     },
     interval,
@@ -127,7 +127,7 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
     },
     environment: {
       description:
-        'Depositional environment: "marine", "terrestrial", or "freshwater" (lacustrine + fluvial). Omit for all.',
+        'Broad depositional category: marine, terrestrial, or freshwater (lacustrine + fluvial). Omit for all. Terrestrial and freshwater overlap, so do not add their counts. Recorded environment labels can be more specific.',
       type: 'string',
       enum: ['marine', 'terrestrial', 'freshwater'],
     },
@@ -135,18 +135,19 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_search_collections: {
     base_name: {
       description:
-        'Clade-inclusive taxon filter — localities yielding this taxon or its descendants, e.g. "Dinosauria". PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id, never both.',
+        'Include descendants. List clades with commas (Tyrannosauridae,Ceratopsidae) or exclude a subgroup under PBDB’s classification (Dinosauria^Aves). Abbreviations (T., Tyr., Canis l.) and wildcards (., %, _) act as patterns. PBDB can combine homonyms. Qualify the name (Plantae:Ficus) or use base_id for one clade. paleobiology_get_taxon resolves one name or ID. Supply this or base_id, never both.',
       type: 'string',
     },
     interval,
     formation,
     lithology: {
-      description: 'Lithology (rock type) to filter by, e.g. "sandstone".',
+      description:
+        'Recorded rock name or type, e.g. "mudstone". Use a comma list, a leading ! to exclude the list, or ^ before each value to subtract, e.g. "siliciclastic,^sandstone,^mudstone". A locality can still match through another rock type.',
       type: 'string',
     },
     environment: {
       description:
-        'Depositional environment: "marine", "terrestrial", or "freshwater" (lacustrine + fluvial). Omit for all.',
+        'Broad depositional category: marine, terrestrial, or freshwater (lacustrine + fluvial). Omit for all. Terrestrial and freshwater overlap, so do not add their counts. Recorded environment labels can be more specific.',
       type: 'string',
       enum: ['marine', 'terrestrial', 'freshwater'],
     },
@@ -154,14 +155,14 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_get_diversity: {
     base_name: {
       description:
-        'Clade-inclusive taxon to count, e.g. "Dinosauria" or "Ammonoidea" — this taxon and all descendants. PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id (exactly one is required, never both).',
+        'Include descendants. List clades with commas (Tyrannosauridae,Ceratopsidae) or exclude a subgroup under PBDB’s classification (Dinosauria^Aves). Abbreviations (T., Tyr., Canis l.) and wildcards (., %, _) act as patterns. PBDB can combine homonyms. Qualify the name (Plantae:Ficus) or use base_id for one clade. paleobiology_get_taxon resolves one name or ID. Supply this or base_id (exactly one is required, never both).',
       type: 'string',
     },
     interval,
     formation,
     lithology: {
       description:
-        'Recorded source rock type or lithology, e.g. "mudstone". PBDB accepts comma lists, a leading ! to exclude the list, or ^ to subtract subsequent values (e.g. "carbonate,^bafflestone").',
+        'Recorded rock name or type, e.g. "mudstone". Use a comma list, a leading ! to exclude the list, or ^ before each value to subtract, e.g. "siliciclastic,^sandstone,^mudstone". A locality can still match through another rock type.',
       type: 'string',
     },
     count: {
@@ -181,14 +182,14 @@ const EXPECTED_WRAPPED_FIELDS: Record<string, Record<string, unknown>> = {
   paleobiology_get_taxon: {
     name: {
       description:
-        'Taxon name to resolve, e.g. "Tyrannosaurus". Unqualified literal names also check for homonyms. Qualify a name to narrow the match, e.g. "Plantae:Ficus". Provide this or taxon_no.',
+        'Taxon name to resolve, e.g. "Tyrannosaurus". Abbreviations (T., Tyr., Canis l.) and wildcards (., %, _) can select one of several matches. Unqualified literal names also check for homonyms. Qualify a name to narrow the match, e.g. "Plantae:Ficus". Provide this or taxon_no.',
       type: 'string',
     },
   },
   paleobiology_list_intervals: {
     name: {
       description:
-        'Case-insensitive substring of the interval name, e.g. "cretaceous" or "Jurassic". A name the bundled international scale does not carry is matched exactly against PBDB\'s other time scales.',
+        'One name, e.g. "Jurassic". Case-insensitive substring on the bundled international scale, exact match on other PBDB scales. Upper, Lower and Mid can stand for Late, Early and Middle.',
       type: 'string',
     },
     level: {

@@ -15,7 +15,7 @@ export const occurrenceResource = resource('paleobiology://occurrence/{occurrenc
   name: 'Fossil occurrence',
   title: 'paleobiology-mcp-server: fossil occurrence',
   description:
-    'Read one fossil occurrence by its integer occurrence_no (obtained from paleobiology_search_occurrences output rows). Returns the accepted and identified names, age as both a named interval and a Ma range, modern and paleo coordinates distinctly, formation/strata, locality, recorded abundance (abund_value and abund_unit when available), and an attribution field with the data source and license.',
+    'Read one occurrence by occurrence_no from paleobiology_search_occurrences. Always returns the latest identification, with reid_no for a reidentification, reference_no for its publication, and name_status for PBDB’s explanation of the accepted name when available. Stages (time_bins) use the default major rule without a search window. Includes recorded intervals, Ma bounds, modern and paleo coordinates, strata, lithology, secondary_lithology, environment, locality, classification, abundance (abund_value and abund_unit) and attribution where available.',
   mimeType: 'application/json',
   params: z.object({
     occurrence_no: z
@@ -26,6 +26,14 @@ export const occurrenceResource = resource('paleobiology://occurrence/{occurrenc
       ),
   }),
   errors: [
+    {
+      reason: 'time_limit_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      thrownBy: 'service',
+      retryable: true,
+      when: 'PBDB timed out while reading the occurrence.',
+      recovery: 'Retry the same lookup later when PBDB is responding.',
+    },
     {
       reason: 'invalid_occurrence_no',
       code: JsonRpcErrorCode.ValidationError,

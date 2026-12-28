@@ -21,6 +21,7 @@
         "MCP_AUTH_MODE": "none",
         "CANVAS_PROVIDER_TYPE": "none",
         "PBDB_CLAMP_LIMITS": "${user_config.PBDB_CLAMP_LIMITS}",
+        "PBDB_OCEAN_CODES": "${user_config.PBDB_OCEAN_CODES}",
         "NODE_ENV": "production"
       }
     }
@@ -31,6 +32,12 @@
   "tools_generated": true,
   "prompts_generated": true,
   "user_config": {
+    "PBDB_OCEAN_CODES": {
+      "type": "boolean",
+      "title": "Allow ocean codes",
+      "description": "Accept PBDB ocean codes O1–O7 in country filters.",
+      "default": true
+    },
     "PBDB_CLAMP_LIMITS": {
       "type": "boolean",
       "title": "Clamp large page requests",

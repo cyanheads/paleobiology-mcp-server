@@ -57,7 +57,7 @@ describe('PBDB analysis contracts', () => {
       expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
       const params = new URL(fetchWithTimeout.mock.calls[0]![0]).searchParams;
       for (const key of ['pres', 'idqual', 'timerule']) expect(params.has(key)).toBe(false);
-      expect(rendered(result).includes('timerule=')).toBe(name === 'diversity');
+      expect(rendered(result).includes('timerule=major')).toBe(name !== 'collections');
     });
 
     it.each([
@@ -129,7 +129,7 @@ describe('PBDB analysis contracts', () => {
     );
   });
 
-  describe.each(searches)('%s time selection', (_name, run) => {
+  describe.each(searches)('%s time selection', (name, run) => {
     it.each([
       { interval: 'Maastrichtian', timerule: 'contain' },
       { max_ma: 72, timerule: 'overlap' },
@@ -150,14 +150,20 @@ describe('PBDB analysis contracts', () => {
       }
     });
 
-    it('omits the rule from empty selectors without a time window', async () => {
+    it('reports a rule without a time window only for stage assignments', async () => {
       respond({ records: [], records_found: 0 });
       const result = await run({ base_name: 'Dinosauria', timerule: 'contain', interval: ' ' });
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent).toMatchObject({
         notice: expect.stringContaining('base_name=Dinosauria'),
       });
-      expect(JSON.stringify(result)).not.toContain('timerule');
+      if (name === 'collections') expect(JSON.stringify(result)).not.toContain('timerule');
+      else {
+        expect(result.structuredContent).toMatchObject({
+          notice: expect.stringContaining('timerule=contain'),
+        });
+        expect(rendered(result)).toContain('timerule=contain');
+      }
     });
   });
 

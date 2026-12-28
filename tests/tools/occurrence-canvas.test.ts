@@ -14,7 +14,11 @@ import {
 } from '@cyanheads/mcp-ts-core/canvas';
 import { parseConfig } from '@cyanheads/mcp-ts-core/config';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
-import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import {
+  createFetchMock,
+  createMockContext,
+  runToolContract,
+} from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataframeDescribeTool } from '@/mcp-server/tools/definitions/dataframe-describe.tool.js';
 import { dataframeDropTool } from '@/mcp-server/tools/definitions/dataframe-drop.tool.js';
@@ -113,6 +117,102 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await canvas.shutdown(context);
 });
+
+it.each(['latest', 'original'] as const)(
+  'stages the %s identification with its publication and assignments',
+  async (identification) => {
+    const latest = identification === 'latest';
+    const records = [
+      { occurrence_no: '1', time_bins: '-' },
+      {
+        occurrence_no: '2',
+        identified_name: 'Mesodma <small sp.>',
+        reference_no: latest ? '4218' : '4205',
+        ...(latest ? { reid_no: '22878' } : {}),
+        difference: 'rank change, species not entered',
+        time_bins: 'Givetian, Frasnian',
+        lithology1: 'sandstone',
+        lithology2: '"shale"',
+        environment: '"channel"',
+      },
+    ];
+    const http = createFetchMock([
+      {
+        match: /\/occs\/list\.json/,
+        respond: (request) =>
+          Response.json({
+            records: records.slice(0, Number(new URL(request.url).searchParams.get('limit'))),
+            records_found: 2,
+          }),
+      },
+    ]);
+    http.install();
+    try {
+      const result = await runToolContract(searchOccurrencesTool, {
+        identification,
+        reference_no: latest ? 4218 : 4205,
+        collection_name: 'East of Huxley',
+        match_name: 'Mesodma%',
+        timerule: 'overlap',
+        limit: 1,
+        table_name: 'samples',
+      });
+      expect(result.structuredContent).toMatchObject({
+        spilled: true,
+        row_count: 2,
+        occurrences: [{ occurrence_no: 1 }],
+      });
+      expect(http.calls).toHaveLength(2);
+      for (const { request } of http.calls) {
+        const params = new URL(request.url).searchParams;
+        expect(params.get('idtype')).toBe(latest ? 'latest' : 'orig');
+        expect(params.get('ref_id')).toBe(latest ? '4218' : '4205');
+        expect(params.get('coll_match')).toBe('East of Huxley');
+        expect(params.get('match_name')).toBe('Mesodma%');
+        expect(params.get('timerule')).toBe('overlap');
+        expect(params.get('show')?.split(',')).toEqual(
+          expect.arrayContaining(['timebins', 'lith', 'env']),
+        );
+      }
+      const canvasId = CanvasIdSchema.parse(
+        searchOccurrencesTool.output.parse(result.structuredContent).canvas_id,
+      );
+      const table = await query(
+        canvasId,
+        'SELECT identified_name, reference_no, reid_no, name_status, time_bins, lithology, secondary_lithology, environment FROM samples ORDER BY occurrence_no',
+      );
+      expect(table.rows).toEqual([
+        {
+          identified_name: null,
+          reference_no: null,
+          reid_no: null,
+          name_status: null,
+          time_bins: null,
+          lithology: null,
+          secondary_lithology: null,
+          environment: null,
+        },
+        {
+          identified_name: 'Mesodma <small sp.>',
+          reference_no: latest ? '4218' : '4205',
+          reid_no: latest ? '22878' : null,
+          name_status: 'rank change, species not entered',
+          time_bins: 'Givetian, Frasnian',
+          lithology: 'sandstone',
+          secondary_lithology: 'shale',
+          environment: 'channel',
+        },
+      ]);
+      const bins = await query(
+        canvasId,
+        "SELECT trim(unnest(string_split(time_bins, ','))) AS stage FROM samples ORDER BY stage",
+      );
+      expect(bins.rows).toEqual([{ stage: 'Frasnian' }, { stage: 'Givetian' }]);
+    } finally {
+      http.restore();
+    }
+  },
+);
 
 it('preserves a staging-only warning on both surfaces', async () => {
   serve(fiveRexes);
@@ -762,6 +862,8 @@ describe('SQL over staged occurrence data', () => {
         sql: `${statement} missing_occurrences`,
       });
 
+      const hint =
+        'Re-run the tool that produced this table to stage it again, or check the name against the one that tool returned.';
       expect(result.isError).toBe(true);
       expect(result.structuredContent).toMatchObject({
         error: {
@@ -769,18 +871,17 @@ describe('SQL over staged occurrence data', () => {
           data: {
             reason: 'missing_table',
             tableName: 'missing_occurrences',
-            recovery: { hint: expect.stringContaining("this server's dataframe-describe tool") },
+            recovery: { hint },
           },
         },
       });
       expect(result.content).toEqual([
         {
           type: 'text',
-          text: expect.stringMatching(
-            /missing_occurrences.*Recovery:.*dataframe.describe.*missing_table/s,
-          ),
+          text: expect.stringMatching(/missing_occurrences.*Recovery:.*missing_table/s),
         },
       ]);
+      expect(result.content?.[0]).toMatchObject({ text: expect.stringContaining(hint) });
     },
   );
 });
@@ -878,12 +979,13 @@ it('reports a missing canvas on drop as nothing to drop, not a re-stage', async 
       data: {
         reason: 'canvas_not_found',
         recovery: {
-          hint: 'The canvas has expired or never existed, so there is nothing left to drop. If you expected it to be live, check that the canvas_id was copied exactly.',
+          hint: 'There is nothing left to drop for this ID. Check that you copied the canvas_id exactly. The canvas may have expired or been reclaimed.',
         },
       },
     },
   });
   expect(JSON.stringify(result.content)).toContain('nothing left to drop');
+  expect(JSON.stringify(result.content)).toContain('expired or been reclaimed');
   expect(JSON.stringify(result)).not.toContain('Re-run the tool');
   const entry = dataframeDropTool.errors?.find((e) => e.reason === 'canvas_not_found');
   expect(entry).toMatchObject({ code: JsonRpcErrorCode.NotFound });

@@ -22,6 +22,12 @@
       "version": "0.6.3",
       "environmentVariables": [
         {
+          "name": "PBDB_OCEAN_CODES",
+          "description": "Accept PBDB ocean codes O1–O7 in country filters.",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
           "name": "PBDB_CLAMP_LIMITS",
           "description": "Serve requests above 10,000 at the effective inline page cap.",
           "format": "boolean",
@@ -46,6 +52,12 @@
       "runtimeHint": "npx",
       "version": "0.6.3",
       "environmentVariables": [
+        {
+          "name": "PBDB_OCEAN_CODES",
+          "description": "Accept PBDB ocean codes O1–O7 in country filters.",
+          "format": "boolean",
+          "default": "true"
+        },
         {
           "name": "PBDB_CLAMP_LIMITS",
           "description": "Serve requests above 10,000 at the effective inline page cap.",

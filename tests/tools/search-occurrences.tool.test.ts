@@ -341,7 +341,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
 
     expect(captured?.offset).toBe(4);
     // offset 4 + 2 rows === the 6 upstream matches: nothing left, so no next-page advice.
-    expect(getEnrichment(ctx).notice).toBeUndefined();
+    expect(getEnrichment(ctx).notice).toBe('PBDB time rule: timerule=major.');
     expect(searchOccurrencesTool.input.parse({ base_name: 'X' }).offset).toBe(0);
   });
 
@@ -362,8 +362,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
     expect(enr.totalCount).toBe(87);
     const notice = String(enr.notice);
     expect(notice).toBe(
-      'Offset 200 is past the end of the 87 matching occurrences. ' +
-        'Lower offset to below 87 — the filters themselves matched.',
+      'PBDB time rule: timerule=major. Offset 200 is past the end of the 87 matching occurrences. Lower offset to below 87.',
     );
     expect(notice).not.toContain('widen');
     expect(notice).not.toContain('Verify the taxon name');
@@ -395,7 +394,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
 
     const enr = getEnrichment(ctx);
     expect(enr.totalCount).toBe(2);
-    expect(enr.notice).toBeUndefined();
+    expect(enr.notice).toBe('PBDB time rule: timerule=major.');
   });
 
   it('discloses that PBDB ignored a filter it could not resolve (#12)', async () => {
@@ -669,7 +668,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
             data: {
               reason: 'missing_filter',
               recovery: {
-                hint: 'Provide at least one filter: base_name, base_id, taxon_name, match_name, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, environment, or collection_no.',
+                hint: 'Provide at least one filter: base_name, base_id, taxon_name, match_name, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, environment, collection_no, collection_name, or reference_no.',
               },
             },
           },
@@ -814,7 +813,7 @@ describe('paleobiology_search_occurrences (canvas disabled)', () => {
       [
         '### Tyrannosaurus rex ### Forged (species - forged)',
         '**occurrence_no:** 1 | **collection_no:** 2 | **accepted_no:** 3',
-        '**identified as:** Tyrannosaurus **forged:** x (genus > forged)',
+        '**identified as:** Tyrannosaurus \\*\\*forged:\\*\\* x (genus > forged)',
         '**age:** Late Maastrichtian – Danian (72.2–66 Ma)',
         '**modern coords:** 51.9, -113',
         '**paleo coords:** 64.1, -68.2 [gplates # forged] · plate 101 | forged',
@@ -1164,7 +1163,7 @@ describe('paleobiology_search_occurrences (canvas enabled)', () => {
       expect(result.structuredContent).not.toHaveProperty('canvas_id');
       expect(result.structuredContent).not.toHaveProperty('table_name');
       const notice = String((result.structuredContent as { notice?: string }).notice);
-      expect(notice).toBe('undefined');
+      expect(notice).toBe('PBDB time rule: timerule=major.');
       expect(notice).not.toContain('paleobiology_dataframe');
     });
 
@@ -1217,7 +1216,7 @@ describe('paleobiology_search_occurrences inline response budget (#23)', () => {
       row_count: 5,
       totalCount: 22,
       notice:
-        'Showing occurrences 1–5 of 22. Advance offset to 5 for the next page. Or raise limit (max 1000) to pull more per page.',
+        'PBDB time rule: timerule=major. Showing occurrences 1–5 of 22. Advance offset to 5 for the next page. Or raise limit (max 1000) to pull more per page.',
       attribution: 'Data from the Paleobiology Database (paleobiodb.org), CC0 1.0.',
     });
     expect(result.content).toMatchInlineSnapshot(`
@@ -1276,7 +1275,7 @@ describe('paleobiology_search_occurrences inline response budget (#23)', () => {
 
       **Source:** \`Data from the Paleobiology Database (paleobiodb.org), CC0 1.0.\`
       **22 total**
-      > Showing occurrences 1–5 of 22. Advance offset to 5 for the next page. Or raise limit (max 1000) to pull more per page.",
+      > PBDB time rule: timerule=major. Showing occurrences 1–5 of 22. Advance offset to 5 for the next page. Or raise limit (max 1000) to pull more per page.",
           "type": "text",
         },
       ]

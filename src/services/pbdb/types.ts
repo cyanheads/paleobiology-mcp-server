@@ -17,6 +17,9 @@
 
 import type { DiversitySummary } from './diversity-summary.js';
 
+/** Leave five seconds for response shaping and transport inside a 60 s client budget. */
+export const PBDB_DEADLINE_MS = 55_000;
+
 /** PBDB taxonomic rank. Widened with `string` — PBDB ranks vary (e.g. "unranked clade"). */
 export type TaxonRank =
   | 'subspecies'
@@ -67,7 +70,7 @@ export type IntervalRank = IntervalLevel | (string & {});
 // Raw upstream records (vocab=pbdb)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Raw `/occs/list` + `/occs/single` record (vocab=pbdb, show=coords,loc,strat,class,paleoloc,abund). */
+/** Raw `/occs/list` + `/occs/single` record in PBDB vocabulary. */
 export interface PbdbOccurrenceRecord {
   abund_unit?: string;
   abund_value?: string | number;
@@ -78,7 +81,9 @@ export interface PbdbOccurrenceRecord {
   class?: string;
   collection_no?: string;
   county?: string;
+  difference?: string;
   early_interval?: string;
+  environment?: string;
   family?: string;
   formation?: string;
   genus?: string;
@@ -88,6 +93,8 @@ export interface PbdbOccurrenceRecord {
   identified_rank?: string;
   lat?: number | string;
   late_interval?: string;
+  lithology1?: string;
+  lithology2?: string;
   lng?: number | string;
   max_ma?: number;
   member?: string;
@@ -99,18 +106,27 @@ export interface PbdbOccurrenceRecord {
   paleomodel?: string;
   phylum?: string;
   reference_no?: string;
+  reid_no?: string;
   state?: string;
+  time_bins?: string;
 }
 
-/** Raw `/taxa/single` + `/taxa/list` record (vocab=pbdb, show=class,app,size,parent). */
-export interface PbdbTaxonRecord {
+/** Details of the matched name, independent of its accepted identity. */
+interface TaxonDetails {
+  authority?: string;
+  common_name?: string;
+  ecology?: Array<{ trait: string; value: string; inherited_from?: string }>;
+  type_collection_no?: number;
+}
+
+/** A compact taxon record translated to readable keys at the PBDB boundary. */
+export interface PbdbTaxonRecord extends TaxonDetails {
   accepted_name?: string;
   accepted_no?: string;
   accepted_rank?: string;
   class?: string;
   difference?: string; // taxonomic status, e.g. "nomen dubium" or "subjective synonym of"
   early_interval?: string;
-  extant_size?: number | string;
   family?: string;
   firstapp_max_ma?: number;
   firstapp_min_ma?: number;
@@ -129,7 +145,6 @@ export interface PbdbTaxonRecord {
   taxon_name?: string;
   taxon_no: string;
   taxon_rank?: string;
-  taxon_size?: number | string;
 }
 
 /** Raw `/occs/diversity` bin (vocab=pbdb). */
@@ -244,6 +259,12 @@ export type Occurrence = {
   abund_unit?: string;
   identified_name?: string;
   identified_rank?: TaxonRank;
+  reid_no?: number;
+  name_status?: string;
+  time_bins?: string;
+  lithology?: string;
+  secondary_lithology?: string;
+  environment?: string;
   accepted_name?: string;
   accepted_rank?: TaxonRank;
   accepted_no?: number;
@@ -284,7 +305,7 @@ export interface AppearanceWindow {
 }
 
 /** A taxon record + its fossil temporal range. */
-export interface Taxon {
+export interface Taxon extends TaxonDetails {
   accepted_name?: string;
   accepted_no?: number;
   accepted_rank?: TaxonRank;
@@ -380,6 +401,7 @@ export interface Interval {
 /** A fossil collection (locality). */
 export interface Collection {
   cc?: string;
+  collection_aka?: string;
   collection_name?: string;
   collection_no: number;
   county?: string;
@@ -409,12 +431,15 @@ export interface OccurrenceSelection {
   /** Clade-inclusive taxon id — PBDB `base_id=txn:<n>`. Mutually exclusive with `baseName`. */
   baseId?: number;
   baseName?: string;
+  collectionName?: string;
   country?: string;
   county?: string;
   environment?: EnvironmentFilter;
   formation?: string;
   idQuality?: (typeof ID_QUALITIES)[number];
   interval?: string;
+  /** Substitutions to disclose on both a successful selection and a rejected query. */
+  intervalAliasNotice?: string;
   latmax?: number;
   latmin?: number;
   lithology?: string;
@@ -431,11 +456,13 @@ export interface OccurrenceSelection {
 export interface OccurrenceFilter extends OccurrenceSelection {
   /** Restrict to occurrences from a single collection (locality) — PBDB `coll_id`. */
   collectionNo?: number;
+  identification?: 'latest' | 'original';
   limit: number;
   /** Matches recorded names syntactically, including PBDB comma lists and wildcards. */
   matchName?: string;
   /** Rows to skip before this page — PBDB `offset`, paired with `limit`. */
   offset: number;
+  referenceNo?: number;
   taxonName?: string;
 }
 
@@ -456,6 +483,7 @@ export interface CollectionFilter extends OccurrenceSelection {
   collectionNos?: number[];
   limit: number;
   offset: number;
+  referenceNo?: number;
 }
 
 /**

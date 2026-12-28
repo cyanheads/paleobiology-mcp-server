@@ -11,10 +11,12 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
 import { oneLine } from '@/mcp-server/tools/one-line.js';
+import { emitNotice } from '@/mcp-server/tools/pbdb-notices.js';
 import {
   filterIntervals,
   getIntervalIndex,
   type IntervalFilters,
+  intervalAlias,
 } from '@/services/intervals/interval-index.js';
 import { getPbdbService } from '@/services/pbdb/pbdb-service.js';
 import type { Interval } from '@/services/pbdb/types.js';
@@ -62,7 +64,7 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
     name: blankAsUnset(z.string().optional()).describe(
-      'Case-insensitive substring of the interval name, e.g. "cretaceous" or "Jurassic". A name the bundled international scale does not carry is matched exactly against PBDB\'s other time scales.',
+      'One name, e.g. "Jurassic". Case-insensitive substring on the bundled international scale, exact match on other PBDB scales. Upper, Lower and Mid can stand for Late, Early and Middle.',
     ),
     min_ma: z
       .number()
@@ -97,7 +99,10 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
   }),
   enrichment: {
     totalCount: z.number().describe('Number of intervals matched by the filters.'),
-    notice: z.string().optional().describe('Guidance when no interval matched the filters.'),
+    notice: z
+      .string()
+      .optional()
+      .describe('Interval substitutions and guidance when no interval matched the filters.'),
   },
   errors: [
     {
@@ -144,11 +149,33 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
 
     // A rank or age exclusion never turns an offline name hit into a network lookup.
     let named = input.name ? index.filter({ name: input.name }) : undefined;
+    const alias = input.name && named?.length === 0 ? intervalAlias(input.name) : undefined;
+    if (alias) named = index.filter({ name: alias });
     let source: Source = 'bundled_ics';
     if (input.name && named?.length === 0) {
+      // PBDB ignores empty and duplicate tokens. Only distinct names risk a partial answer.
+      if (
+        input.name.includes(',') &&
+        new Set(
+          input.name
+            .toLowerCase()
+            .split(',')
+            .map((part) => part.trim())
+            .filter(Boolean),
+        ).size !== 1
+      ) {
+        throw ctx.fail(
+          'interval_not_found',
+          'Supply one interval name at a time. Comma lists are supported only on search and diversity filters.',
+          ctx.recoveryFor('interval_not_found'),
+        );
+      }
+      const requested = alias ? `"${input.name}" or "${alias}"` : `"${input.name}"`;
       let upstream: Interval | undefined;
       try {
-        upstream = await getPbdbService().lookupInterval(input.name, ctx);
+        upstream = alias
+          ? await getPbdbService().lookupInterval(input.name, ctx, alias)
+          : await getPbdbService().lookupInterval(input.name, ctx);
       } catch (err) {
         if (ctx.signal.aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
         // Never let an unreachable PBDB read as "that interval does not exist" —
@@ -159,12 +186,12 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
         });
         throw ctx.fail(
           'interval_lookup_unavailable',
-          `"${input.name}" is not on the bundled international time scale, and the PBDB lookup covering the other scales could not be reached.`,
+          `Could not check ${requested} outside the bundled international time scale because the PBDB lookup could not be reached.`,
           { ...ctx.recoveryFor('interval_lookup_unavailable') },
         );
       }
       if (!upstream) {
-        throw ctx.fail('interval_not_found', `No interval matched name "${input.name}".`, {
+        throw ctx.fail('interval_not_found', `No interval matched name ${requested}.`, {
           ...ctx.recoveryFor('interval_not_found'),
         });
       }
@@ -176,6 +203,11 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
     ctx.enrich.total(matches.length);
     ctx.log.info('Interval lookup', { count: matches.length, source, filters: input });
 
+    const substitution =
+      alias && named?.[0]?.name.toLowerCase() !== input.name?.toLowerCase()
+        ? `Interval substitution: ${input.name} → ${alias}.`
+        : undefined;
+    let guidance: string | undefined;
     if (matches.length === 0) {
       if (named) {
         const found = named
@@ -188,15 +220,13 @@ export const listIntervalsTool = tool('paleobiology_list_intervals', {
         ]
           .filter(Boolean)
           .join(', ');
-        ctx.enrich.notice(
-          `Found ${found}. No match satisfies ${constraints}. Query by name alone to see all matches.`,
-        );
+        guidance = `Found ${found}. No match satisfies ${constraints}. Query by name alone to see all matches.`;
       } else {
-        ctx.enrich.notice(
-          'No interval matched the Ma/level filters. Widen the range or drop the level filter.',
-        );
+        guidance =
+          'No interval matched the Ma/level filters. Widen the range or drop the level filter.';
       }
     }
+    emitNotice(ctx, substitution, guidance);
 
     return {
       intervals: matches.map((iv) => ({ ...iv })),

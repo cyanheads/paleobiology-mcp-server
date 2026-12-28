@@ -474,7 +474,7 @@ describe('paleobiology_search_collections', () => {
     expect(text).toContain('**0 locality(ies)**');
     expect(text).not.toContain('No fossil collections matched');
     expect(text).toContain(
-      'Offset 999 is past the end of the 591 matching localities. Lower offset to below 591 — the filters themselves matched.',
+      'Offset 999 is past the end of the 591 matching localities. Lower offset to below 591.',
     );
     expect(result_.structuredContent).toMatchObject({
       collections: [],
@@ -533,7 +533,7 @@ describe('paleobiology_search_collections', () => {
           data: {
             reason: 'missing_filter',
             recovery: {
-              hint: 'Provide at least one filter: collection_no, base_name or base_id, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, or environment.',
+              hint: 'Provide at least one filter: collection_no, collection_name, reference_no, base_name or base_id, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, or environment.',
             },
           },
         },

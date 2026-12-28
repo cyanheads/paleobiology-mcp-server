@@ -10,22 +10,27 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { blankAsUnset } from '@/mcp-server/tools/blank-as-unset.js';
-import { CountryFilterSchema } from '@/mcp-server/tools/country-filter.js';
+import { CountryInputSchema } from '@/mcp-server/tools/country-filter.js';
 import {
+  baseNameSchema,
+  CollectionNameFilterSchema,
+  EnvironmentFilterSchema,
   FormationFilterSchema,
   hasSearchFilter,
   IntervalFilterSchema,
+  LithologyFilterSchema,
   occurrenceSelection,
   selectionModifiers,
   selectionNotice,
 } from '@/mcp-server/tools/occurrence-selection.js';
-import { oneLine } from '@/mcp-server/tools/one-line.js';
-import { ENVIRONMENTS, resolveSearchLimit, searchLimitSchema } from '@/mcp-server/tools/paging.js';
+import { markdownLiteral, oneLine } from '@/mcp-server/tools/one-line.js';
+import { resolveSearchLimit, searchLimitSchema } from '@/mcp-server/tools/paging.js';
 import {
   emitNotice,
   ignoredFilterNotice,
   intervalPrecedenceNotice,
   joinNotices,
+  normalizedSelectorNotice,
 } from '@/mcp-server/tools/pbdb-notices.js';
 import { getPbdbService } from '@/services/pbdb/pbdb-service.js';
 import type { CollectionFilter } from '@/services/pbdb/types.js';
@@ -44,6 +49,7 @@ const CollectionSchema = z
         'PBDB collection (locality) ID. Pass it as the single collection_no filter on paleobiology_search_occurrences to see the fauna found here.',
       ),
     collection_name: z.string().optional().describe('Locality name, when recorded.'),
+    collection_aka: z.string().optional().describe('Alternate locality name, when recorded.'),
     lng: z
       .number()
       .optional()
@@ -80,7 +86,10 @@ const CollectionSchema = z
       .describe(
         'Depositional environment as PBDB recorded it (finer than the filter enum), when known.',
       ),
-    cc: z.string().optional().describe('ISO 3166-1 alpha-2 country code, when known.'),
+    cc: z
+      .string()
+      .optional()
+      .describe('PBDB locality code (country, including UK, or ocean O1–O7), when known.'),
     state: z.string().optional().describe('State/province, when known.'),
     county: z.string().optional().describe('County, when known.'),
     n_occs: z
@@ -98,7 +107,7 @@ const CollectionSchema = z
       .int()
       .optional()
       .describe(
-        'PBDB bibliographic reference id — the publication this collection was entered from. Resolve it to a full citation with paleobiology_get_references.',
+        'Primary publication for this locality. Resolve this ID with paleobiology_get_references.',
       ),
   })
   .describe('A fossil collection (locality) with its age, strata, lithology, and environment.');
@@ -106,12 +115,10 @@ const CollectionSchema = z
 export const searchCollectionsTool = tool('paleobiology_search_collections', {
   title: 'paleobiology-mcp-server: search fossil collections',
   description:
-    'Find fossil collections (localities) by collection IDs, taxon, geologic time, place, formation, lithology, or environment. Each locality returns modern and reconstructed coordinates when recorded, age, strata, lithology, depositional environment, and a scoped occurrence-record count. Results page inline via limit/offset within the attempted batch. If remaining_collection_nos is present, finish the current pages, then pass those IDs as collection_no with the same filters and offset 0. Pass a single collection_no from a locality row to paleobiology_search_occurrences to see the recorded fauna.',
+    'Find fossil collections (localities) by ID, primary or alternate name (collection_name), primary publication (reference_no), taxon, geologic time, place, formation, lithology, or environment. Each locality returns modern and reconstructed coordinates when recorded, age, strata, lithology, depositional environment, and a scoped occurrence-record count. Results page inline via limit/offset within the attempted batch. If remaining_collection_nos is present, finish the current pages, then pass those IDs as collection_no with the same filters and offset 0. Pass a single collection_no from a locality row to paleobiology_search_occurrences to see the recorded fauna.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   input: z.object({
-    base_name: blankAsUnset(z.string().optional()).describe(
-      'Clade-inclusive taxon filter — localities yielding this taxon or its descendants, e.g. "Dinosauria". PBDB can combine homonyms. Qualify the name (e.g. "Plantae:Ficus") or use base_id for one clade. Supply this or base_id, never both.',
-    ),
+    base_name: baseNameSchema('Supply this or base_id, never both.'),
     base_id: z
       .number()
       .int()
@@ -119,6 +126,15 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
       .optional()
       .describe(
         'Clade-inclusive taxon filter by PBDB taxon id — the accepted_no from paleobiology_get_taxon or an occurrence row. Same semantics as base_name, but unambiguous where a name is not (homonyms, synonyms, unresolved spellings). Supply this or base_name, never both.',
+      ),
+    collection_name: CollectionNameFilterSchema,
+    reference_no: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        'Filter by the primary reference ID of the locality, even with a clade filter. Individual identifications here may cite other publications.',
       ),
     collection_no: z
       .array(z.number().int().positive())
@@ -177,21 +193,15 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
         'Northern edge of the bounding box, decimal degrees (−90…90). Valid on its own — a lone latitude edge filters as a half-plane.',
       ),
     formation: FormationFilterSchema,
-    country: blankAsUnset(CountryFilterSchema.optional()).describe(
-      'PBDB country/continent codes, comma-separated; ! excludes a list and ^ subtracts a code, e.g. NOA,^US.',
-    ),
+    country: CountryInputSchema,
     state: blankAsUnset(z.string().optional()).describe(
       'State or province name as recorded by PBDB, e.g. "Texas". Pair with country to disambiguate; coverage may be incomplete.',
     ),
     county: blankAsUnset(z.string().optional()).describe(
       'County or other sub-state division name as recorded by PBDB, e.g. "Brewster". Pair with state and country to disambiguate; coverage may be incomplete.',
     ),
-    lithology: blankAsUnset(z.string().optional()).describe(
-      'Lithology (rock type) to filter by, e.g. "sandstone".',
-    ),
-    environment: blankAsUnset(z.enum(ENVIRONMENTS).optional()).describe(
-      'Depositional environment: "marine", "terrestrial", or "freshwater" (lacustrine + fluvial). Omit for all.',
-    ),
+    lithology: LithologyFilterSchema,
+    environment: EnvironmentFilterSchema,
     limit: searchLimitSchema('localities'),
     offset: z
       .number()
@@ -232,7 +242,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
       .string()
       .optional()
       .describe(
-        'Applied filters and guidance when no locality matched, localities remain past this page, offset ran past the match set, or PBDB ignored a filter value.',
+        'Applied filters and substitutions, taxon patterns, PBDB warnings, empty or past-end guidance and page or batch continuation.',
       ),
     attribution: z
       .string()
@@ -243,11 +253,19 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
   },
   errors: [
     {
+      reason: 'time_limit_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      thrownBy: 'service',
+      retryable: false,
+      when: 'PBDB timed out while looking up fossil localities.',
+      recovery: 'Narrow the search by interval, region or a lower-rank clade.',
+    },
+    {
       reason: 'missing_filter',
       code: JsonRpcErrorCode.InvalidParams,
-      when: 'No collection, taxon, time window, place, formation, lithology, or environment selector was supplied. Pagination, preservation, id_quality and timerule alone do not select localities.',
+      when: 'No collection, reference, taxon, time window, place, formation, lithology, or environment selector was supplied. Pagination, preservation, id_quality and timerule alone do not select localities.',
       recovery:
-        'Provide at least one filter: collection_no, base_name or base_id, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, or environment.',
+        'Provide at least one filter: collection_no, collection_name, reference_no, base_name or base_id, interval or max_ma/min_ma, a lng/lat bounding box, country, state, county, formation, lithology, or environment.',
     },
     {
       reason: 'conflicting_taxon_filter',
@@ -284,7 +302,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
     if (!hasSearchFilter(input)) {
       throw ctx.fail(
         'missing_filter',
-        'paleobiology_search_collections needs at least one filter (collection ID, taxon, geologic time, place, formation, lithology, or environment) — PBDB rejects an unfiltered collection query.',
+        'paleobiology_search_collections needs at least one filter (collection ID or name, reference_no, taxon, geologic time, place, formation, lithology, or environment) — PBDB rejects an unfiltered collection query.',
       );
     }
     if (input.base_name != null && input.base_id != null) {
@@ -311,10 +329,11 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
 
     const pageLimit = resolveSearchLimit('paleobiology_search_collections', input.limit, ctx);
     const filter: CollectionFilter = {
-      ...occurrenceSelection(input),
+      ...occurrenceSelection(input, ctx),
       limit: pageLimit.limit,
       offset: input.offset,
     };
+    if (input.reference_no != null) filter.referenceNo = input.reference_no;
     const distinctCollectionNos = input.collection_no ? [...new Set(input.collection_no)] : [];
     const remainingCollectionNos = distinctCollectionNos.slice(COLLECTION_IDS_PER_BATCH);
     if (input.collection_no) {
@@ -339,6 +358,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
     const precedence = intervalPrecedenceNotice(input);
     const selection = joinNotices(
       ignoredFilterNotice(unknownIds.warnings),
+      normalizedSelectorNotice(input, filter),
       precedence,
       selectionNotice(filter, 'search', total),
     );
@@ -356,7 +376,7 @@ export const searchCollectionsTool = tool('paleobiology_search_collections', {
         selection,
         pagedPastEnd
           ? `Offset ${offset} is past the end of the ${total} matching localities. ` +
-              `Lower offset to below ${total} — the filters themselves matched.`
+              `Lower offset to below ${total}.`
           : `No localities matched the filters. Applied: ${Object.entries(input)
               .filter(
                 ([key, value]) =>
@@ -423,7 +443,8 @@ const BLOCK_SEPARATOR = '\n\n';
 
 /** One locality as its `format()` markdown block. */
 function renderCollection(c: z.infer<typeof CollectionSchema>): string {
-  const lines = [`### ${oneLine(c.collection_name ?? `collection #${c.collection_no}`)}`];
+  const lines = [`### ${markdownLiteral(c.collection_name ?? `collection #${c.collection_no}`)}`];
+  if (c.collection_aka) lines.push(`**collection_aka:** ${markdownLiteral(c.collection_aka)}`);
   const occurrencesLabel =
     c.n_occs_scope === 'taxon_filter'
       ? 'occurrences matching taxon filter'
@@ -447,7 +468,7 @@ function renderCollection(c: z.infer<typeof CollectionSchema>): string {
   if (strata) lines.push(`**strata:** ${strata}`);
   if (c.lithology) lines.push(`**lithology:** ${oneLine(c.lithology)}`);
   if (c.secondary_lithology) {
-    lines.push(`**secondary lithology:** ${escapeMarkdownInline(oneLine(c.secondary_lithology))}`);
+    lines.push(`**secondary lithology:** ${markdownLiteral(c.secondary_lithology)}`);
   }
   if (c.environment) lines.push(`**environment:** ${oneLine(c.environment)}`);
   lines.push(

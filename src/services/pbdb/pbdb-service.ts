@@ -65,6 +65,7 @@ import {
   McpError,
   notFound,
   serviceUnavailable,
+  timeout,
 } from '@cyanheads/mcp-ts-core/errors';
 import {
   fetchWithTimeout,
@@ -107,11 +108,12 @@ import type {
   TaxonLookup,
   TaxonStub,
 } from './types.js';
+import { PBDB_DEADLINE_MS } from './types.js';
 
 /** PBDB `show` blocks per endpoint, grounded against the live API. */
 const SHOW_BLOCKS = {
-  occurrences: 'coords,loc,strat,class,paleoloc,abund',
-  taxa: 'class,app,size,parent',
+  occurrences: 'coords,loc,strat,class,paleoloc,abund,timebins,lith,env',
+  taxa: 'class,app,parent,attr,common,locality,ecospace,etbasis',
   collections: 'loc,strat,lith,env,time,paleoloc',
 } as const;
 
@@ -119,10 +121,9 @@ type CountedList = 'occs/list' | 'colls/list';
 
 type RequestOptions = Pick<RetryOptions, 'deadlineMs' | 'maxRetries' | 'signal'> & {
   expectedStatuses?: number[];
+  intervalAliasNotice?: string | undefined;
 };
 
-// Leave room for shaping and transport inside a 60 s client deadline.
-const TAXON_DEADLINE_MS = 55_000;
 const HOMONYM_DEADLINE_MS = 1_500;
 
 const EnvelopeSchema = z.object({
@@ -172,6 +173,7 @@ function selectionParams(filter: OccurrenceSelection) {
     state: filter.state,
     county: filter.county,
     formation: filter.formation,
+    coll_match: filter.collectionName,
     lithology: filter.lithology,
     interval: filter.interval,
     max_ma: filter.maxMa,
@@ -249,6 +251,7 @@ export class PbdbService {
     params: Record<string, string | number | undefined>,
     ctx: Context,
     operation: string,
+    options?: RequestOptions,
   ): Promise<PbdbResponse<T, PbdbSearchMeta>>;
   private get<T>(
     path: string,
@@ -262,7 +265,7 @@ export class PbdbService {
     params: Record<string, string | number | undefined>,
     ctx: Context,
     operation: string,
-    { expectedStatuses = [], ...retry }: RequestOptions = {},
+    { expectedStatuses = [], intervalAliasNotice, ...retry }: RequestOptions = {},
   ): Promise<PbdbResponse<T>> {
     const url = new URL(`${this.baseUrl}/${path}.json`);
     url.searchParams.set('vocab', 'pbdb');
@@ -281,21 +284,28 @@ export class PbdbService {
 
     return withRetry(
       async ({ signal, remainingMs }) => {
-        let response: Response;
+        signal.throwIfAborted();
+        if (remainingMs <= 1) throw timeout('PBDB request deadline reached.', { retryable: false });
+        let text: string;
         try {
-          response = await fetchWithTimeout(url, Math.min(this.timeoutMs, remainingMs), reqCtx, {
-            signal,
-            expectedStatuses,
-          });
+          const response = await fetchWithTimeout(
+            url,
+            Math.min(this.timeoutMs, remainingMs),
+            reqCtx,
+            {
+              signal,
+              expectedStatuses,
+            },
+          );
+          text = await response.text();
         } catch (err) {
           /**
            * The framework keeps the upstream body on the thrown error for local
            * classification. Map PBDB's parameter and lookup failures to domain
            * reasons and preserve transient codes for the surrounding retry.
            */
-          throw sanitizeUpstreamError(err, operation);
+          throw sanitizeUpstreamError(err, operation, intervalAliasNotice);
         }
-        const text = await response.text();
         return this.parseEnvelope<T>(text, operation, pageOffset);
       },
       {
@@ -303,9 +313,26 @@ export class PbdbService {
         context: reqCtx,
         baseDelayMs: 1500, // PBDB is a research DB; degraded-upstream backoff
         signal: ctx.signal,
+        deadlineMs: PBDB_DEADLINE_MS,
         ...retry,
       },
-    );
+    ).catch((err: unknown) => {
+      if (
+        ctx.signal.aborted ||
+        !(err instanceof McpError) ||
+        err.code !== JsonRpcErrorCode.Timeout
+      ) {
+        throw err;
+      }
+      // Classify only after retry has finished. Each surface supplies its own recovery.
+      throw timeout(
+        'PBDB did not respond before the request deadline.',
+        {
+          reason: 'time_limit_exceeded',
+        },
+        { cause: err },
+      );
+    });
   }
 
   /**
@@ -404,14 +431,17 @@ export class PbdbService {
       offset,
       ...selectionParams(filter),
       taxon_name: filter.taxonName,
+      idtype: filter.identification === 'original' ? 'orig' : 'latest',
       match_name: filter.matchName,
       coll_id: filter.collectionNo,
+      ref_id: filter.referenceNo,
     };
     const { records, meta } = await this.get<PbdbOccurrenceRecord>(
       'occs/list',
       params,
       ctx,
       'searchOccurrences',
+      { intervalAliasNotice: filter.intervalAliasNotice },
     );
     return { rows: records.map(normalizeOccurrence), meta };
   }
@@ -483,7 +513,7 @@ export class PbdbService {
   }
 
   private async getTaxonRecord(args: TaxonLookup, ctx: Context): Promise<Taxon> {
-    const deadline = Date.now() + TAXON_DEADLINE_MS;
+    const deadline = Date.now() + PBDB_DEADLINE_MS;
     const idParam = args.taxonNo != null ? `txn:${args.taxonNo}` : undefined;
     const { records } = await this.get<unknown>(
       'taxa/single',
@@ -492,7 +522,7 @@ export class PbdbService {
       'getTaxon',
       // `taxa/single` answers an unknown id or unmatched name with 404 and a name
       // that isn't a valid scientific name with 400 — both ordinary "no match".
-      { expectedStatuses: [400, 404], deadlineMs: TAXON_DEADLINE_MS },
+      { expectedStatuses: [400, 404] },
     );
     const rec = records[0];
     if (!rec) {
@@ -559,6 +589,7 @@ export class PbdbService {
       },
       ctx,
       'getDiversity',
+      { intervalAliasNotice: filter.intervalAliasNotice },
     );
     const result: DiversityResult = { bins: records.map(normalizeDiversityBin) };
     if (meta.warnings) result.warnings = meta.warnings;
@@ -582,6 +613,7 @@ export class PbdbService {
     const params: Record<string, string | number | undefined> = {
       show: SHOW_BLOCKS.collections,
       coll_id: filter.collectionNos?.join(','),
+      ref_id: filter.referenceNo,
       ...selectionParams(filter),
       limit: cap,
       offset: filter.offset,
@@ -591,6 +623,7 @@ export class PbdbService {
       params,
       ctx,
       'searchCollections',
+      { intervalAliasNotice: filter.intervalAliasNotice },
     );
     const collections = records.map(normalizeCollection);
     const shown = collections.length;
@@ -626,12 +659,20 @@ export class PbdbService {
    * cached (scale names change on the order of never), and rides along in the
    * same `Promise.all` so a first lookup costs one round trip, not two.
    */
-  async lookupInterval(name: string, ctx: Context): Promise<Interval | undefined> {
+  async lookupInterval(name: string, ctx: Context, alias?: string): Promise<Interval | undefined> {
     const [{ records }, scaleNames] = await Promise.all([
-      this.get<PbdbIntervalRecord>('intervals/list', { name }, ctx, 'lookupInterval'),
+      this.get<PbdbIntervalRecord>(
+        'intervals/list',
+        { name: alias ? `${name},${alias}` : name },
+        ctx,
+        'lookupInterval',
+      ),
       this.timeScaleNames(ctx),
     ]);
-    const rec = records[0];
+    // A batched lookup may return the alias before the requested spelling.
+    const exact = (value: string) =>
+      records.find((row) => row.interval_name?.toLowerCase() === value.toLowerCase());
+    const rec = alias ? (exact(name) ?? exact(alias)) : records[0];
     return rec ? normalizeInterval(rec, scaleNames) : undefined;
   }
 
@@ -694,6 +735,11 @@ export function normalizeOccurrence(r: PbdbOccurrenceRecord): Occurrence {
   if (collectionNo != null) o.collection_no = collectionNo;
   if (r.identified_name) o.identified_name = r.identified_name;
   if (r.identified_rank) o.identified_rank = r.identified_rank;
+  const reidNo = intId(r.reid_no);
+  if (reidNo != null) o.reid_no = reidNo;
+  if (r.difference) o.name_status = r.difference;
+  if (r.time_bins && r.time_bins !== '-') o.time_bins = r.time_bins;
+  assignDepositionalSetting(o, r);
   if (r.accepted_name) o.accepted_name = r.accepted_name;
   if (r.accepted_rank) o.accepted_rank = r.accepted_rank;
   const acceptedNo = intId(r.accepted_no);
@@ -726,11 +772,45 @@ export function normalizeOccurrence(r: PbdbOccurrenceRecord): Occurrence {
   return o;
 }
 
+/** Each compact ecospace field has its own basis in the corresponding b-suffixed field. */
+const ECOLOGY_TRAITS = [
+  ['jev', 'environment'],
+  ['jmo', 'motility'],
+  ['jlh', 'life_habit'],
+  ['jvs', 'vision'],
+  ['jdt', 'diet'],
+  ['jre', 'reproduction'],
+  ['jon', 'ontogeny'],
+] as const;
+
 /** Compact taxon vocabulary preserves own rank on both by-id and child lookups. */
 const CompactTaxonSchema = z.object({
   oid: z.string().regex(/^txn:\d+$/),
   rnk: z.union([z.number(), z.string()]),
   nam: z.string(),
+  att: z.string().nullish(),
+  nm2: z.string().nullish(),
+  tlo: z
+    .string()
+    .regex(/^col:[1-9][0-9]*$/)
+    .transform((id) => Number(id.slice(4)))
+    .pipe(z.number().int().positive())
+    .optional()
+    .catch(undefined),
+  jev: z.string().nullish(),
+  jevb: z.string().nullish(),
+  jmo: z.string().nullish(),
+  jmob: z.string().nullish(),
+  jlh: z.string().nullish(),
+  jlhb: z.string().nullish(),
+  jvs: z.string().nullish(),
+  jvsb: z.string().nullish(),
+  jdt: z.string().nullish(),
+  jdtb: z.string().nullish(),
+  jre: z.string().nullish(),
+  jreb: z.string().nullish(),
+  jon: z.string().nullish(),
+  jonb: z.string().nullish(),
   acc: z
     .string()
     .regex(/^txn:\d+$/)
@@ -820,6 +900,20 @@ function readCompactTaxon(raw: unknown): PbdbTaxonRecord {
     accepted_name: r.acn ?? r.nam,
     accepted_rank: acceptedRank,
   };
+  if (r.att) record.authority = r.att;
+  if (r.nm2) record.common_name = r.nm2;
+  if (r.tlo != null) record.type_collection_no = r.tlo;
+  for (const [key, trait] of ECOLOGY_TRAITS) {
+    const value = r[key];
+    if (!value) continue;
+    const basis = r[`${key}b`];
+    record.ecology ??= [];
+    record.ecology.push({
+      trait,
+      value,
+      ...(basis && basis !== r.nam && { inherited_from: basis }),
+    });
+  }
   if (r.ext === '0' || r.ext === '1') record.is_extant = r.ext === '1' ? 'extant' : 'extinct';
   if (r.tdf != null) record.difference = r.tdf;
   if (r.rid != null) record.reference_no = r.rid.slice(4);
@@ -900,6 +994,10 @@ export function normalizeTaxon(r: PbdbTaxonRecord): Taxon {
   const acceptedNo = intId(r.accepted_no);
   if (acceptedNo != null) t.accepted_no = acceptedNo;
   if (r.taxon_name) t.name = r.taxon_name;
+  if (r.authority) t.authority = r.authority;
+  if (r.common_name) t.common_name = r.common_name;
+  if (r.type_collection_no != null) t.type_collection_no = r.type_collection_no;
+  if (r.ecology?.length) t.ecology = r.ecology;
   if (r.accepted_rank) t.accepted_rank = r.accepted_rank;
   if (r.difference) t.status = r.difference;
   const referenceNo = intId(r.reference_no);
@@ -1034,6 +1132,7 @@ export function normalizeInterval(
 export function normalizeCollection(r: PbdbCollectionRecord): Collection {
   const c: Collection = { collection_no: intId(r.collection_no) ?? 0 };
   if (r.collection_name) c.collection_name = r.collection_name;
+  if (r.collection_aka) c.collection_aka = r.collection_aka;
   const lng = num(r.lng);
   if (lng != null) c.lng = lng;
   const lat = num(r.lat);
@@ -1052,18 +1151,12 @@ export function normalizeCollection(r: PbdbCollectionRecord): Collection {
   if (r.formation) c.formation = r.formation;
   if (r.geological_group) c.geological_group = r.geological_group;
   if (r.member) c.member = r.member;
-  // PBDB quotes some lithology/environment values — strip wrapping quotes.
-  const lith = unquote(r.lithology1);
-  if (lith) c.lithology = lith;
-  const secondaryLithology = unquote(r.lithology2);
-  if (secondaryLithology) c.secondary_lithology = secondaryLithology;
+  assignDepositionalSetting(c, r);
   const lithDesc = unquote(r.lithdescript);
   if (lithDesc) {
     const description = htmlText(lithDesc, 'paragraphs');
     if (description) c.lithology_description = description;
   }
-  const env = unquote(r.environment);
-  if (env) c.environment = env;
   if (r.cc) c.cc = r.cc;
   if (r.state) c.state = r.state;
   if (r.county) c.county = r.county;
@@ -1072,6 +1165,19 @@ export function normalizeCollection(r: PbdbCollectionRecord): Collection {
   const refNo = intId(r.reference_no);
   if (refNo != null) c.reference_no = refNo;
   return c;
+}
+
+/** PBDB may supply the second rock type independently of the first. */
+function assignDepositionalSetting(
+  row: Occurrence | Collection,
+  record: PbdbOccurrenceRecord | PbdbCollectionRecord,
+): void {
+  const lithology = unquote(record.lithology1);
+  if (lithology) row.lithology = lithology;
+  const secondary = unquote(record.lithology2);
+  if (secondary) row.secondary_lithology = secondary;
+  const environment = unquote(record.environment);
+  if (environment) row.environment = environment;
 }
 
 /**
@@ -1232,14 +1338,18 @@ const OPERATIONS_WITH_NOT_FOUND_400 = new Set(['getTaxon']);
  *    still reaches PBDB and lands here.
  *  - Anything else (403/429/5xx/timeout/network): a freshly-minted McpError of the
  *    SAME code (so withRetry's transient classification is preserved) with a
- *    generic, operation-scoped message and leak-free `data` (`{ operation }` only —
- *    no statusCode/responseBody/requestId/URL). The original is attached as `cause`
+ *    generic, operation-scoped message. Preserve only the operation and the
+ *    retry delay in seconds. The original is attached as `cause`
  *    for server-side logging, never serialized to the client.
  *
  * A non-McpError (not expected from fetchWithTimeout) bubbles unchanged — the
  * framework classifies it to code+message only, with no `data` to leak.
  */
-function sanitizeUpstreamError(err: unknown, operation: string): unknown {
+function sanitizeUpstreamError(
+  err: unknown,
+  operation: string,
+  intervalAliasNotice?: string,
+): unknown {
   if (!(err instanceof McpError)) return err;
 
   if (err.code === JsonRpcErrorCode.NotFound) {
@@ -1254,6 +1364,7 @@ function sanitizeUpstreamError(err: unknown, operation: string): unknown {
     // ("Unknown interval 'Foobarian'"), while errors[] can name only a
     // consequence of it ("You must specify 'all_records'…").
     const reasons = [...pbdbBodyStrings(err, 'warnings'), ...pbdbBodyStrings(err, 'errors')];
+    if (intervalAliasNotice) reasons.push(intervalAliasNotice);
     return new McpError(
       JsonRpcErrorCode.InvalidParams,
       `PBDB rejected the ${operation} query: ${reasons.join('; ')}`,
@@ -1265,7 +1376,10 @@ function sanitizeUpstreamError(err: unknown, operation: string): unknown {
   return new McpError(
     err.code,
     `PBDB ${upstreamConditionFor(err.code)} during ${operation}.`,
-    { operation },
+    {
+      operation,
+      ...(typeof err.data?.retryAfter === 'number' && { retryAfter: err.data.retryAfter }),
+    },
     { cause: err },
   );
 }

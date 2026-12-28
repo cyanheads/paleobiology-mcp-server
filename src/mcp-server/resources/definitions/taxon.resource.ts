@@ -17,7 +17,7 @@ export const taxonResource = resource('paleobiology://taxon/{taxon_no}', {
   name: 'Taxon record',
   title: 'paleobiology-mcp-server: taxon record',
   description:
-    "Read one matched taxon by integer taxon_no. Returns its name, own rank, classification, parent, occurrence count and first/last appearance range; accepted_no, accepted_name and accepted_rank identify the accepted taxon separately, and status carries PBDB's taxonomic opinion. When present, reference_no identifies the publication PBDB used to enter the matched name and resolves through paleobiology_get_references. Includes PBDB attribution.",
+    "Read one matched taxon by integer taxon_no. Returns its name, own rank, classification, parent, authority, common name, type collection ID, ecology, occurrence count and first/last appearance range when available. The accepted_no, accepted_name and accepted_rank identify the accepted taxon separately, and status carries PBDB's taxonomic opinion. When present, reference_no identifies the publication PBDB used to enter the matched name and resolves through paleobiology_get_references. Includes PBDB attribution.",
   mimeType: 'application/json',
   params: z.object({
     taxon_no: z
@@ -28,6 +28,14 @@ export const taxonResource = resource('paleobiology://taxon/{taxon_no}', {
       ),
   }),
   errors: [
+    {
+      reason: 'time_limit_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      thrownBy: 'service',
+      retryable: true,
+      when: 'PBDB timed out while reading the taxon.',
+      recovery: 'Retry the same lookup later when PBDB is responding.',
+    },
     {
       reason: 'invalid_taxon_no',
       code: JsonRpcErrorCode.ValidationError,

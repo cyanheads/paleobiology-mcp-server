@@ -77,7 +77,11 @@ describe.each(tools)('$tool.name inline page limits', ({ tool, output, id, noun 
 
     const last = await runToolContract(tool, { base_name: 'Dinosauria', limit: 3, offset: 5 });
     expect(last.structuredContent).toMatchObject({ [output]: [{ [id]: 106 }, { [id]: 107 }] });
-    expect(last.structuredContent).not.toHaveProperty('notice');
+    if (output === 'occurrences') {
+      expect(last.structuredContent).toHaveProperty('notice', 'PBDB time rule: timerule=major.');
+    } else {
+      expect(last.structuredContent).not.toHaveProperty('notice');
+    }
     expect(rendered(last)).not.toContain('next page');
     expect(addClamp).not.toHaveBeenCalled();
   });

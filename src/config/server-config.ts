@@ -20,7 +20,7 @@ const ServerConfigSchema = z.object({
     .int()
     .positive()
     .default(30_000)
-    .describe('Per-request timeout in milliseconds for PBDB calls.'),
+    .describe('Per-attempt timeout in milliseconds within the shared PBDB deadline.'),
   pbdbMaxOccurrences: z.coerce
     .number()
     .int()
@@ -29,6 +29,10 @@ const ServerConfigSchema = z.object({
     .describe(
       'Deployment cap on inline occurrence or collection page rows, up to 10,000. Separate occurrence-set staging is bounded at 50,000 rows independently of this page cap.',
     ),
+  pbdbOceanCodes: z
+    .stringbool()
+    .default(true)
+    .describe('Accept PBDB ocean codes O1–O7 in country filters.'),
   pbdbClampLimits: z
     .stringbool()
     .default(true)
@@ -50,6 +54,7 @@ const ENV_MAP = {
   pbdbTimeoutMs: 'PBDB_TIMEOUT_MS',
   pbdbMaxOccurrences: 'PBDB_MAX_OCCURRENCES',
   pbdbClampLimits: 'PBDB_CLAMP_LIMITS',
+  pbdbOceanCodes: 'PBDB_OCEAN_CODES',
   dataframeDropEnabled: 'PALEOBIOLOGY_DATAFRAME_DROP_ENABLED',
 } as const;
 
@@ -84,4 +89,12 @@ export function arePbdbClampLimitsEnabled(): boolean {
     normalizeEnv({ pbdbClampLimits: process.env[ENV_MAP.pbdbClampLimits] }),
   );
   return parsed.success && parsed.data.pbdbClampLimits;
+}
+
+/** Only this setting is needed when constructing the country input schema. */
+export function arePbdbOceanCodesEnabled(): boolean {
+  const parsed = ServerConfigSchema.shape.pbdbOceanCodes.safeParse(
+    normalizeEnv({ ocean: process.env[ENV_MAP.pbdbOceanCodes] }).ocean,
+  );
+  return parsed.success && parsed.data;
 }

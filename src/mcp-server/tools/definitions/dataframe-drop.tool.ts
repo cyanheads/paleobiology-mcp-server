@@ -48,9 +48,9 @@ export const dataframeDropTool = tool('paleobiology_dataframe_drop', {
     {
       reason: 'canvas_not_found',
       code: JsonRpcErrorCode.NotFound,
-      when: 'The canvas_id names no live canvas — it expired or was never issued.',
+      when: 'The canvas_id names no live canvas.',
       recovery:
-        'The canvas has expired or never existed, so there is nothing left to drop. If you expected it to be live, check that the canvas_id was copied exactly.',
+        'There is nothing left to drop for this ID. Check that you copied the canvas_id exactly. The canvas may have expired or been reclaimed.',
     },
   ],
 
@@ -61,12 +61,9 @@ export const dataframeDropTool = tool('paleobiology_dataframe_drop', {
     }
     const instance = await canvas.acquire(input.canvas_id, ctx).catch((err: unknown) => {
       if (err instanceof McpError && err.data?.reason === 'canvas_not_found') {
-        throw ctx.fail(
-          'canvas_not_found',
-          `Canvas ${input.canvas_id} was not found — it expired or was never issued.`,
-          undefined,
-          { cause: err },
-        );
+        throw ctx.fail('canvas_not_found', `Canvas ${input.canvas_id} was not found.`, undefined, {
+          cause: err,
+        });
       }
       throw err;
     });
